@@ -19,7 +19,8 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test:e2e": "jest --config jest.e2e.config.js --runInBand"
+    "test:e2e": "jest --config jest.e2e.config.js --runInBand",
+    "test:e2e:web": "jest --config jest.e2e-web.config.js --runInBand"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.97.1",
@@ -51,6 +52,7 @@
     "globals": "^15.15.0",
     "jest": "^30.4.2",
     "nodemon": "^3.1.0",
+    "playwright-core": "1.65.1",
     "prettier": "^3.9.6",
     "prisma": "^6.19.3",
     "supertest": "^7.2.2"
