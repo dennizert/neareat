@@ -14,6 +14,13 @@ const EVENTS = {
   // Google girişi, e-postası DOĞRULANMAMIŞ mevcut bir hesaba bağlandı ve o hesabın
   // şifre kimlik bilgisi iptal edildi (ön-kayıtla hesap devralma önlemi).
   ACCOUNT_LINK_PASSWORD_REVOKED: 'ACCOUNT_LINK_PASSWORD_REVOKED',
+  // Web paneli (#525): çerezle gelen yazma isteği CSRF token'ı ya da Origin kontrolünden geçemedi.
+  WEB_CSRF_REJECTED: 'WEB_CSRF_REJECTED',
+  // Kullanıcının web oturumları iptal edilemedi (şifre sıfırlama/askı/bağlama sonrası) —
+  // çalınmış bir oturum yaşamaya devam edebilir; Sentry'de görünmeli.
+  WEB_SESSION_REVOKE_FAILED: 'WEB_SESSION_REVOKE_FAILED',
+  // E-posta bazlı başarısız giriş sayacı eşiği aştı (#534 düzeltme turu, madde 4).
+  LOGIN_ACCOUNT_LOCKED: 'LOGIN_ACCOUNT_LOCKED',
 };
 
 // Güvenlik olaylarını (başarısız giriş, askıya alınmış erişim, rate-limit, IAP reddi vb.)

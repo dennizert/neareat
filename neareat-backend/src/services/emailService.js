@@ -3,6 +3,7 @@
 // kullanıcı verisi `escapeHtml` ile temizlenerek HTML enjeksiyonu önlenir.
 const { Resend } = require('resend');
 const { withTimeout, readTimeoutEnv } = require('../utils/httpTimeout'); // S20-1
+const { getPublicWebOrigin } = require('../config/webOrigin');
 
 if (!process.env.RESEND_API_KEY) {
   console.warn('[EMAIL] UYARI: RESEND_API_KEY tanımlı değil — e-postalar gönderilmeyecek!');
@@ -43,9 +44,26 @@ const BRAND = {
   cream: '#FBF7F2',
 };
 
+// Web panelini kullanan roller: e-posta doğrulama ve şifre sıfırlama bağlantıları bu roller
+// için panele (/panel/...) gider; USER mevcut uygulama ara sayfalarına (neareat://).
+// ADMIN Faz 2'ye (web admin girişi + 2FA) kadar mevcut akışta kalır: panel girişi admini
+// reddettiği için bağlantı çıkmaz sokağa giderdi. PUBLIC_WEB_ORIGIN tanımlı değilse
+// (geliştirme) mevcut bağlantıya düşülür — üretimde validateEnv zorunlu kılar.
+const PANEL_ROLES = ['RESTAURANT'];
+
 // E-posta doğrulama maili (token'lı link, 24 saat geçerli).
-async function sendVerificationEmail(email, displayName, token) {
-  const link = `${BASE_URL}/verify-email?token=${token}`;
+// RESTAURANT e-posta doğrulamasını web panelinde yapar (/panel/eposta-dogrula); USER için
+// mevcut /verify-email → neareat:// akışı değişmez. Rol ayrımı sıfırlama bağlantısıyla aynı.
+function buildVerificationLink(token, role) {
+  const webOrigin = getPublicWebOrigin();
+  if (webOrigin && PANEL_ROLES.includes(role)) {
+    return `${webOrigin}/panel/eposta-dogrula?token=${encodeURIComponent(token)}`;
+  }
+  return `${BASE_URL}/verify-email?token=${token}`;
+}
+
+async function sendVerificationEmail(email, displayName, token, { role } = {}) {
+  const link = buildVerificationLink(token, role);
   await sendWithTimeout({
     from: FROM,
     to: [email],
@@ -61,9 +79,17 @@ async function sendVerificationEmail(email, displayName, token) {
   }, 'Doğrulama e-postası gönderimi');
 }
 
-// Şifre sıfırlama maili (token'lı link, 1 saat geçerli).
-async function sendPasswordResetEmail(email, displayName, token) {
-  const link = `${BASE_URL}/reset-password?token=${token}`;
+// Şifre sıfırlama maili (token'lı link, 1 saat geçerli). Rol ayrımı: PANEL_ROLES.
+function buildPasswordResetLink(token, role) {
+  const webOrigin = getPublicWebOrigin();
+  if (webOrigin && PANEL_ROLES.includes(role)) {
+    return `${webOrigin}/panel/sifre-sifirla?token=${encodeURIComponent(token)}`;
+  }
+  return `${BASE_URL}/reset-password?token=${token}`;
+}
+
+async function sendPasswordResetEmail(email, displayName, token, { role } = {}) {
+  const link = buildPasswordResetLink(token, role);
   await sendWithTimeout({
     from: FROM,
     to: [email],
@@ -156,4 +182,6 @@ function escapeHtml(str) {
   ));
 }
 
-module.exports = { sendVerificationEmail, sendPasswordResetEmail, sendWelcomeEmail };
+module.exports = {
+  sendVerificationEmail, sendPasswordResetEmail, sendWelcomeEmail, buildPasswordResetLink, buildVerificationLink,
+};

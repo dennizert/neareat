@@ -16,7 +16,10 @@ const { logRequest } = require('../services/logService');
 
 async function registerRestaurant(req, res, next) {
   try {
-    const { user, response } = await svc.registerRestaurant(req.body);
+    // Web başvurusu (tarayıcı → Origin başlığı var) yanıtta JWT almaz: panel çerez oturumu
+    // kullanır ve JS'in erişebildiği 7 günlük, iptal edilemez bir token XSS'e açık kalırdı.
+    // Mobil (React Native) Origin göndermez → mobil sözleşmesi aynen korunur.
+    const { user, response } = await svc.registerRestaurant(req.body, { issueToken: !req.headers.origin });
     logRequest({ req: { ...req, user }, page: 'Restoran Kaydı', action: 'Restoran kaydı oluşturdu', details: req.body.businessName }).catch(() => {});
     res.status(201).json(response);
   } catch (err) { sendHttpError(res, err, next); }

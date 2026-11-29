@@ -17,6 +17,8 @@ const compression = require('compression');
 const rateLimit = require('express-rate-limit');
 const { compressionOptions } = require('./middleware/compressionConfig');
 const { renderAppLinkPage } = require('./utils/appLinkPage');
+const { buildAllowedOrigins } = require('./config/webOrigin');
+const { createPanelRouter } = require('./routes/panel');
 
 const authRoutes = require('./routes/auth');
 const restaurantRoutes = require('./routes/restaurants');
@@ -56,6 +58,7 @@ const { scheduleFriendSuggestions } = require('./jobs/friendSuggestions');
 const { scheduleNotificationCleanup } = require('./jobs/notificationCleanup');
 const { scheduleSeasonReset } = require('./jobs/seasonReset');
 const { scheduleSubscriptionReminders } = require('./jobs/subscriptionReminders');
+const { scheduleWebSessionCleanup } = require('./jobs/webSessionCleanup');
 
 const app = express();
 
@@ -83,16 +86,22 @@ app.use(helmet({
 }));
 
 // CORS: React Native mobil istemciler Origin header göndermez, web erişimini kısıtla
-const allowedOrigins = process.env.ALLOWED_ORIGINS
-  ? process.env.ALLOWED_ORIGINS.split(',').map((o) => o.trim())
-  : [];
+// #525: PUBLIC_WEB_ORIGIN (web paneli) listeye otomatik eklenir — tarayıcı aynı origin
+// POST'ta da Origin gönderdiği için eklenmezse panel kendi API'sine yazamaz.
+const allowedOrigins = buildAllowedOrigins(process.env);
 
 app.use(cors({
   origin: (origin, callback) => {
     // Origin yoksa → native mobil istek, izin ver
     if (!origin) return callback(null, true);
     if (allowedOrigins.includes(origin)) return callback(null, true);
-    callback(new Error('CORS policy: bu origin\'e izin verilmiyor'));
+    // 403 (5xx değil): yabancı origin denemesi istemci hatasıdır; errorHandler 5xx'i
+    // Sentry'ye ve hata oranı metriğine yazdığı için 500 her çapraz site denemesini alarm
+    // gürültüsüne çeviriyordu (#525 test notu). İstek yine İŞLENMEZ.
+    const err = new Error('CORS policy: bu origin\'e izin verilmiyor');
+    err.status = 403;
+    err.code = 'CORS_REJECTED';
+    callback(err);
   },
   credentials: true,
   exposedHeaders: ['X-Request-ID', 'X-RateLimit-Limit-User', 'X-RateLimit-Remaining-User'],
@@ -136,7 +145,22 @@ const adminLoginLimiter = rateLimit({
   message: { error: 'Çok fazla giriş denemesi, 15 dakika sonra tekrar deneyin' },
 });
 
-app.use('/api/auth', authLimiter);
+// authLimiter yalnızca KİMLİK BİLGİSİ alan POST uçlarına (#534 düzeltme turu, madde 3).
+// Önceden bütün `/api/auth` altındaydı: panelin her sayfa yüklemesinde çağırdığı
+// `GET /web/session` aynı 20'lik kovayı tüketip geçerli oturumu 429'a düşürüyordu.
+// Oturum/çıkış/`me` gibi uçlar genel `apiLimiter` (120/dk) altında kalır.
+const CREDENTIAL_POST_PATHS = [
+  '/api/auth/login',
+  '/api/auth/login/email',
+  '/api/auth/register',
+  '/api/auth/forgot-password',
+  '/api/auth/reset-password',
+  '/api/auth/verify-email',
+  '/api/auth/web/login',
+  '/api/auth/web/google',
+  '/api/restaurant-account/register',
+];
+app.post(CREDENTIAL_POST_PATHS, authLimiter);
 app.use('/api/admin/login', adminLoginLimiter);
 app.use('/api', apiLimiter);
 
@@ -212,6 +236,10 @@ app.get('/reset-password', (req, res) => {
   }));
 });
 
+// Web paneli (#526): Vite SPA `web/dist`'ten aynı origin'de, kendi CSP'siyle. `web/dist`
+// yoksa (derlenmemiş ortam) `/panel` 503 döner, geri kalan her şey normal çalışır.
+app.use('/panel', createPanelRouter());
+
 app.use(errorHandler);
 
 // Jest paralel worker'ları aynı app.js'i require ettiğinde port 3000 çakışmasın diye
@@ -232,6 +260,7 @@ if (process.env.NODE_ENV !== 'test') {
     scheduleNotificationCleanup();
     scheduleSeasonReset();
     scheduleSubscriptionReminders();
+    scheduleWebSessionCleanup();
   });
 
   // Keep-alive (S16-1): keepAliveTimeout < headersTimeout olmalı. Aksi halde Node,
