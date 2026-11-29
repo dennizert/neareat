@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { ToastRegion } from './components/Feedback';
-import { PublicOnly, RequireApproved, RequireSession } from './routes/guards';
+import { PublicOnly, RequireApproved, RequireSession, RequireVerifiedEmail } from './routes/guards';
 import { useSessionStore } from './store/sessionStore';
 import LoginPage from './pages/LoginPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
@@ -22,6 +22,7 @@ import DiscountPage from './pages/DiscountPage';
 import CampaignPage from './pages/CampaignPage';
 import AnalyticsPage from './pages/AnalyticsPage';
 import NotFoundPage from './pages/NotFoundPage';
+import VerifyEmailPage from './pages/VerifyEmailPage';
 
 export function AppRoutes() {
   return (
@@ -30,8 +31,10 @@ export function AppRoutes() {
       <Route path="/kayit" element={<PublicOnly><RegisterPage /></PublicOnly>} />
       {/* Şifre sıfırlama oturumdan bağımsızdır (e-postadaki bağlantı oturum açıkken de açılabilir). */}
       <Route path="/sifre-sifirla" element={<ResetPasswordPage />} />
-      <Route path="/basvuru-durumu" element={<RequireSession><ApplicationStatusPage /></RequireSession>} />
-      <Route element={<RequireSession><RequireApproved><AppShell /></RequireApproved></RequireSession>}>
+      {/* E-posta doğrulama bağlantısı oturumdan bağımsızdır. */}
+      <Route path="/eposta-dogrula" element={<VerifyEmailPage />} />
+      <Route path="/basvuru-durumu" element={<RequireSession><RequireVerifiedEmail><ApplicationStatusPage /></RequireVerifiedEmail></RequireSession>} />
+      <Route element={<RequireSession><RequireVerifiedEmail><RequireApproved><AppShell /></RequireApproved></RequireVerifiedEmail></RequireSession>}>
         <Route index element={<OverviewPage />} />
         <Route path="rezervasyonlar" element={<ReservationsPage />} />
         <Route path="rezervasyonlar/:id" element={<ReservationDetailPage />} />

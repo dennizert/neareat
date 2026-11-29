@@ -1,5 +1,5 @@
 // Rezervasyon listesi saf yardımcıları (jest/vitest ile test edilir).
-import type { Reservation, ReservationStatus } from '../types';
+import type { Reservation } from '../types';
 import type { OccupancyResponse } from '../services/reservations';
 
 export type ReservationTab = 'PENDING' | 'CONFIRMED' | 'COMPLETED' | 'REJECTED' | 'ALL';
@@ -56,10 +56,6 @@ export function replaceReservation(list: Reservation[], updated: Pick<Reservatio
 /** Katılım düğmeleri yalnızca onaylı ve henüz işaretlenmemiş rezervasyonda. */
 export function canMarkAttendance(r: Pick<Reservation, 'status' | 'attended'>): boolean {
   return r.status === 'CONFIRMED' && (r.attended === null || r.attended === undefined);
-}
-
-export function statusOf(r: Reservation): ReservationStatus {
-  return r.status;
 }
 
 /** Backend'in yarış mesajları: liste yenilenmeli. */

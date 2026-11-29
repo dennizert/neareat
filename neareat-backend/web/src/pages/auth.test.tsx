@@ -65,7 +65,7 @@ describe('Giriş', () => {
     vi.mocked(client.logout).mockResolvedValue();
     renderRoute(<LoginPage />, { path: '/giris', initial: '/giris' });
     fillLogin();
-    expect(await screen.findByText('Bu panel restoran sahipleri ve yöneticiler içindir.')).toBeInTheDocument();
+    expect(await screen.findByText('Bu panel restoran sahipleri içindir.')).toBeInTheDocument();
     expect(client.logout).toHaveBeenCalled();
     expect(useSessionStore.getState().status).toBe('anonymous');
   });

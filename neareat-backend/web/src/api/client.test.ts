@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios';
 import {
   api, classifyAuthError, configureApi, fetchSession, getCsrfToken, getErrorMessage, isCsrfError,
-  isSubscriptionRequired, loginWithPassword, logout, setCsrfToken, WEB_SESSION_CONTRACT,
+  isSubscriptionRequired, loginWithPassword, logout, logoutAll, resendVerification, setCsrfToken, verifyEmail, WEB_SESSION_CONTRACT,
 } from './client';
 import { axiosError } from '../test/render';
 
@@ -132,12 +132,62 @@ describe('oturum uçları', () => {
     expect(s?.csrfToken).toBe('c');
   });
 
-  it('çıkış CSRF ile gider ve token\'ı siler (hata olsa bile)', async () => {
+  it('çıkış başarısızsa (5xx) fırlatır ve token KORUNUR', async () => {
     setCsrfToken('c1');
     useAdapter(() => ({ status: 500 }));
     await expect(logout()).rejects.toBeTruthy();
     expect(header(calls[0])).toBe('c1');
+    expect(getCsrfToken()).toBe('c1');
+  });
+
+  it('çıkış 204 ya da 401 (oturum zaten yok) → başarılı, token silinir, yönlendirme kancası çağrılmaz', async () => {
+    const onUnauthorized = vi.fn();
+    configureApi({ onUnauthorized });
+    setCsrfToken('c1');
+    useAdapter(() => ({ status: 401, data: { code: 'WEB_SESSION_INVALID' } }));
+    await expect(logout()).resolves.toBeUndefined();
     expect(getCsrfToken()).toBeNull();
+    expect(onUnauthorized).not.toHaveBeenCalled();
+    setCsrfToken('c2');
+    useAdapter(() => ({ status: 204 }));
+    await expect(logoutAll()).resolves.toBeUndefined();
+    expect(getCsrfToken()).toBeNull();
+  });
+
+  it('CSRF yeniden denemesinde oturum bitmişse (session 401) girişe yönlendirme kancası', async () => {
+    const onUnauthorized = vi.fn();
+    configureApi({ onUnauthorized });
+    setCsrfToken('stale');
+    useAdapter((c) => (c.url === WEB_SESSION_CONTRACT.session
+      ? { status: 401, data: { code: 'WEB_SESSION_INVALID' } }
+      : { status: 403, data: { code: 'CSRF_INVALID' } }));
+    await expect(api.put('/restaurant-account/info', {})).rejects.toBeTruthy();
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(calls.filter((c) => c.url === '/restaurant-account/info')).toHaveLength(1);
+  });
+
+  it('girişte 403 ORIGIN_INVALID yeniden denenmez', async () => {
+    useAdapter(() => ({ status: 403, data: { code: 'ORIGIN_INVALID' } }));
+    await expect(loginWithPassword('a@b.co', 'x')).rejects.toBeTruthy();
+    expect(calls).toHaveLength(1);
+  });
+
+  it('403 EMAIL_NOT_VERIFIED → onEmailNotVerified kancası', async () => {
+    const onEmailNotVerified = vi.fn();
+    configureApi({ onEmailNotVerified });
+    useAdapter(() => ({ status: 403, data: { error: 'E-posta doğrulanmamış', code: 'EMAIL_NOT_VERIFIED' } }));
+    await expect(api.get('/restaurant-account/stats')).rejects.toBeTruthy();
+    expect(onEmailNotVerified).toHaveBeenCalledTimes(1);
+  });
+
+  it('e-posta doğrulama ve tekrar gönderme uçları', async () => {
+    setCsrfToken('c9');
+    useAdapter(() => ({ status: 200, data: { message: 'ok' } }));
+    await verifyEmail('tok');
+    await resendVerification();
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(['post /auth/verify-email', 'post /auth/resend-verification']);
+    expect(JSON.parse(calls[0].data as string)).toEqual({ token: 'tok' });
+    expect(header(calls[1])).toBe('c9');
   });
 });
 
@@ -147,6 +197,8 @@ describe('hata yardımcıları', () => {
     expect(classifyAuthError(axiosError(429, {}))).toBe('locked');
     expect(classifyAuthError(axiosError(403, { error: 'Hesabınız askıya alınmıştır.' }))).toBe('suspended');
     expect(classifyAuthError(axiosError(403, { error: 'Bu panel...', code: 'WEB_ROLE_NOT_ALLOWED' }))).toBe('role');
+    expect(classifyAuthError(axiosError(403, { error: 'Güvenlik doğrulaması başarısız.', code: 'ORIGIN_INVALID' }))).toBe('security');
+    expect(classifyAuthError(axiosError(403, { code: 'CSRF_INVALID' }))).toBe('security');
     expect(classifyAuthError(Object.assign(new Error('net'), { isAxiosError: true }))).toBe('network');
   });
   it('isSubscriptionRequired her iki kodu tanır', () => {

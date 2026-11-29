@@ -127,6 +127,7 @@ describe('Restoran başvurusu', () => {
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/basvuru-durumu'));
     expect(ra.registerRestaurant).toHaveBeenLastCalledWith(expect.objectContaining({ email: 'yeni@kebapci.com', taxNumber: '1234567890', businessCategory: 'Restoran' }));
     expect(loginEmail).toHaveBeenCalledWith('yeni@kebapci.com', 'guclusifre1');
+    expect(useSessionStore.getState().verificationJustSent).toBe(true);
   });
 });
 
@@ -156,6 +157,8 @@ describe('Bilgiler', () => {
     fireEvent.change(screen.getByLabelText(/Koltuk kapasitesi/), { target: { value: '120' } });
     fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
     await waitFor(() => expect(ra.updateInfo).toHaveBeenLastCalledWith(expect.objectContaining({ displayName: 'Dürüm Evi', seatCapacity: 120, tableCount: 10 })));
+    // acceptsReservations değişmediği için gönderilmez (abonesiz restoranın kapasite kaydı 403'e düşmesin)
+    expect(vi.mocked(ra.updateInfo).mock.calls.at(-1)?.[0]).not.toHaveProperty('acceptsReservations');
   });
 });
 

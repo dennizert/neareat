@@ -28,22 +28,33 @@ export interface ReservationDialogsProps {
   onSubscriptionRequired: () => void;
 }
 
+function defaultSeats(action: ReservationAction | null): string {
+  return action?.kind === 'confirm' ? String(action.reservation.guestCount) : '';
+}
+
 export function ReservationDialogs({ action, onClose, onDone, onStale, onSubscriptionRequired }: ReservationDialogsProps) {
   const r = action?.reservation;
-  const [seats, setSeats] = useState('');
+  const [seats, setSeats] = useState(() => defaultSeats(action));
   const [reason, setReason] = useState('');
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [occ, setOcc] = useState<OccupancyResponse | null>(null);
+  const [shownAction, setShownAction] = useState(action);
 
-  useEffect(() => {
+  // Pencere açılırken alanlar AYNI render'da sıfırlanır: koltuk alanı ilk karede boş görünmez
+  // (useEffect ile doldurmak bir kare boş alan gösteriyordu).
+  if (action !== shownAction) {
+    setShownAction(action);
+    setSeats(defaultSeats(action));
+    setReason('');
     setFieldError(null);
     setError(null);
-    setReason('');
     setOcc(null);
+  }
+
+  useEffect(() => {
     if (action?.kind === 'confirm') {
-      setSeats(String(action.reservation.guestCount));
       const day = action.reservation.date.slice(0, 10);
       let alive = true;
       getOccupancy(day).then((o) => { if (alive) setOcc(o); }).catch(() => {});

@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Icon } from './Icon';
 import { ThemeToggle } from './ThemeToggle';
-import { ConfirmDialog } from './Dialog';
+import { ConfirmDialog, Dialog } from './Dialog';
+import { Button } from './Button';
+import { useVisiblePolling } from '../hooks/useVisiblePolling';
+import { getErrorMessage } from '../api/client';
 import { useSessionStore } from '../store/sessionStore';
 import { useCountsStore } from '../store/countsStore';
 import { toast } from '../store/toastStore';
@@ -44,6 +47,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [confirmAll, setConfirmAll] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [logoutError, setLogoutError] = useState<{ all: boolean; message: string } | null>(null);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
   const name = restaurant?.displayName || restaurant?.businessName || 'Restoran';
@@ -51,9 +55,9 @@ export function AppShell({ children }: { children?: ReactNode }) {
   useEffect(() => {
     refreshPending();
     refreshUnread();
-    const t = window.setInterval(refreshUnread, UNREAD_POLL_MS);
-    return () => window.clearInterval(t);
   }, [refreshPending, refreshUnread]);
+  // Yalnızca sekme görünürken yokla (boşta kalma süresini sonsuza uzatmasın).
+  useVisiblePolling(refreshUnread, UNREAD_POLL_MS);
 
   const closeDrawer = useCallback((returnFocus = true) => {
     setDrawerOpen(false);
@@ -71,19 +75,27 @@ export function AppShell({ children }: { children?: ReactNode }) {
     return () => document.removeEventListener('keydown', onKey);
   }, [drawerOpen, closeDrawer]);
 
+  /**
+   * Sunucu çıkışı onaylamazsa (ağ/5xx/CSRF) yerel oturum KORUNUR, başarı mesajı gösterilmez;
+   * hata + "Tekrar dene" sunulur (çerez ve sunucu satırı duruyor olabilir).
+   */
   async function doLogout(all: boolean) {
+    if (busy) return;
     setBusy(true);
     try {
       if (all) await logoutAll(); else await logout();
-    } catch {
-      // backend erişilemese bile yerel oturum düşürüldü (store finally)
-    } finally {
-      setBusy(false);
+    } catch (err) {
       setConfirmAll(false);
-      reset();
-      if (all) toast('Tüm cihazlardaki web oturumlarınız kapatıldı.', 'success');
-      navigate('/giris', { replace: true });
+      setLogoutError({ all, message: getErrorMessage(err, 'Sunucuya ulaşılamadı.') });
+      setBusy(false);
+      return;
     }
+    setBusy(false);
+    setConfirmAll(false);
+    setLogoutError(null);
+    reset();
+    if (all) toast('Tüm cihazlardaki web oturumlarınız kapatıldı.', 'success');
+    navigate('/giris', { replace: true });
   }
 
   return (
@@ -93,7 +105,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
         <aside className="sidebar" id="yan-menu" aria-label="Ana menü" ref={sidebarRef}>
           <div className="sidebar-brand">
             <div>
-              <NavLink className="logo" to="/" aria-label="Eatlas ana sayfa">Eatlas</NavLink>
+              <Link className="logo" to="/" aria-label="Eatlas ana sayfa">Eatlas</Link>
               <span className="role">Restoran Paneli</span>
             </div>
             <button type="button" className="btn btn-ghost btn-icon close-btn" aria-label="Menüyü kapat" onClick={() => closeDrawer()}>
@@ -183,6 +195,19 @@ export function AppShell({ children }: { children?: ReactNode }) {
         onConfirm={() => doLogout(true)}
         onClose={() => setConfirmAll(false)}
       />
+      <Dialog
+        open={!!logoutError}
+        title={logoutError?.all ? 'Tüm cihazlardan çıkış yapılamadı' : 'Çıkış yapılamadı'}
+        onClose={() => setLogoutError(null)}
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setLogoutError(null)}>Kapat</Button>
+            <Button variant="primary" loading={busy} onClick={() => logoutError && doLogout(logoutError.all)}>Tekrar dene</Button>
+          </>
+        )}
+      >
+        <p className="muted">{logoutError?.message} Oturumunuz bu cihazda hâlâ açık{logoutError?.all ? '; diğer cihazlardaki oturumlar kapatılmadı' : ''}.</p>
+      </Dialog>
     </>
   );
 }
