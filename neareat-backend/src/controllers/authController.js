@@ -13,6 +13,10 @@ const { sanitizeUser } = require('../utils/userDto'); // S21-1 — kullanıcı D
 const s3 = require('../services/s3');
 const { linkGoogleToExistingAccount } = require('../services/googleAccountLink');
 const { revokeAllWebSessions } = require('../services/webSessionService');
+const {
+  isLoginLocked, registerLoginFailure, clearLoginFailures, LOCKED_BODY,
+} = require('../services/loginAttempts');
+const { logSecurityEvent, EVENTS } = require('../middleware/securityLogger');
 
 // E-posta-başına gönderim throttle'ı (S14-B1): mail-bomb + Resend kota tüketimini sınırlar.
 // IP-bazlı authLimiter'ın üstüne, ADRES bazlı bir tavan koyar (IP rotasyonuna karşı).
@@ -144,14 +148,22 @@ async function loginEmail(req, res, next) {
     // Validasyon validate(loginEmailSchema) middleware'inde (S14-B2); email trim+lowercase gelir.
     const { email, password } = req.body;
 
+    // Hesap (e-posta) bazlı kilit — web girişiyle ortak sayaç (services/loginAttempts.js).
+    if (await isLoginLocked(email)) {
+      logSecurityEvent(EVENTS.LOGIN_ACCOUNT_LOCKED, { ip: req.ip, path: req.path, requestId: req.id });
+      return res.status(429).json(LOCKED_BODY);
+    }
+
     const user = await prisma.user.findUnique({ where: { email } });
 
     const hashToCompare = user?.passwordHash ?? DUMMY_HASH;
     const valid = await bcrypt.compare(password, hashToCompare);
 
     if (!user || !user.passwordHash || !valid) {
+      await registerLoginFailure(email);
       return res.status(401).json({ error: 'E-posta veya şifre hatalı' });
     }
+    await clearLoginFailures(email);
 
     const [subscription, restaurantProfile] = await Promise.all([
       prisma.subscription.findUnique({ where: { userId: user.id } }),
@@ -307,7 +319,8 @@ async function resendVerification(req, res, next) {
       data: { emailVerificationToken: hashToken(rawVerificationToken), emailVerificationExpiry },
     });
 
-    sendVerificationEmail(user.email, user.displayName, rawVerificationToken)
+    // RESTAURANT bağlantısı web paneline (/panel/eposta-dogrula), USER mevcut akışa.
+    sendVerificationEmail(user.email, user.displayName, rawVerificationToken, { role: user.role })
       .catch(e => logger.error('[EMAIL] Yeniden gönderim başarısız', { error: e.message }));
 
     res.json({ message: 'Doğrulama e-postası tekrar gönderildi' });
@@ -391,9 +404,12 @@ async function resetPassword(req, res, next) {
     // #525: şifre değişti → bu kullanıcının açık bütün web oturumları iptal (çalınmış bir
     // oturum, şifreyi değiştiren meşru sahibin elinden alınamaz olmasın). Mobil JWT'ler
     // kapsam dışı (ADR §8).
-    await revokeAllWebSessions(user.id, 'password_reset');
+    // Dönüş değeri kullanılır: iptal düştüyse istemci "diğer oturumlar kapatıldı" demesin.
+    const revoked = await revokeAllWebSessions(user.id, 'password_reset');
+    // Yeni şifreyle giriş hemen mümkün olsun: eski başarısız deneme sayacı temizlenir.
+    await clearLoginFailures(user.email);
 
-    res.json({ message: 'Şifre başarıyla güncellendi' });
+    res.json({ message: 'Şifre başarıyla güncellendi', webSessionsRevoked: revoked !== null });
   } catch (err) {
     next(err);
   }

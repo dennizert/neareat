@@ -22,6 +22,7 @@ const crypto = require('crypto');
 const prisma = require('../utils/prisma');
 const { hashToken } = require('../utils/tokenHash');
 const logger = require('../utils/logger');
+const { logSecurityEvent, EVENTS } = require('../middleware/securityLogger');
 
 const WEB_SESSION_COOKIE = '__Host-eatlas_sid';
 
@@ -112,9 +113,11 @@ async function createWebSession(userId, { previousRawId = null } = {}) {
  * Süresi dolmuş/iptal edilmiş satır görülürse silinir (tembel temizlik).
  *
  * @param {string|null} rawId
+ * @param {{ touch?: boolean }} [opts] `touch=false` → oturum doğrulanır ama `lastSeenAt` /
+ *   boşta kalma süresi İLERİ İTİLMEZ (arka plan yoklamaları kullanıcı etkinliği sayılmaz).
  * @returns {Promise<{ session: object, user: object } | null>}
  */
-async function resolveWebSession(rawId) {
+async function resolveWebSession(rawId, { touch = true } = {}) {
   if (!isUsableRawId(rawId)) return null;
 
   const id = sessionKey(rawId);
@@ -129,7 +132,7 @@ async function resolveWebSession(rawId) {
 
   const { user, ...session } = row;
 
-  if (at.getTime() - new Date(session.lastSeenAt).getTime() >= TOUCH_INTERVAL_MS) {
+  if (touch && at.getTime() - new Date(session.lastSeenAt).getTime() >= TOUCH_INTERVAL_MS) {
     const { idleMs } = getSessionDurations();
     const idleExpiresAt = new Date(Math.min(
       at.getTime() + idleMs,
@@ -156,8 +159,8 @@ async function revokeWebSession(rawId) {
  * hesap silme). Mobil JWT'ler etkilenmez (ADR §8).
  *
  * Hata FIRLATMAZ: çağıran akış (ör. şifre sıfırlama) asıl işini tamamlamıştır ve bu adımın
- * düşmesi o işi geri almamalı. Hata loglanır ve `null` döner; askıya alınmış hesap zaten her
- * istekte `isSuspended` ile reddedildiği için orada gerçek bir açık oluşmaz.
+ * düşmesi o işi geri almamalı. Hata loglanır, güvenlik olayı (Sentry) üretilir ve `null`
+ * döner — çağıran dönüş değerine bakmadan "oturumlar kapatıldı" DEMEMELİ.
  *
  * @param {string} userId
  * @param {string} reason log için
@@ -169,6 +172,7 @@ async function revokeAllWebSessions(userId, reason) {
     return count;
   } catch (err) {
     logger.error('[webSession] Oturumlar iptal edilemedi', { userId, reason, error: err.message });
+    logSecurityEvent(EVENTS.WEB_SESSION_REVOKE_FAILED, { userId, reason }); // → Sentry
     return null;
   }
 }

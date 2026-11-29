@@ -13,9 +13,11 @@
  * ve saldırgan bildiği şifreyle kurbanın hesabına girmeye DEVAM eder.
  *
  * Kural: e-posta sahipliğini KANITLAYAN taraf kazanır.
- *  - Hesabın e-postası doğrulanmışsa: sahiplik zaten kanıtlanmış → normal bağla.
+ *  - Hesabın e-postası doğrulanmışsa: sahiplik zaten kanıtlanmış → yalnızca googleId bağlanır,
+ *    şifre SİLİNMEZ ve oturumlara dokunulmaz.
  *  - Doğrulanmamışsa: o hesap sahipliği hiç kanıtlamadı, Google şimdi kanıtladı →
- *    bağla, doğrulanmış işaretle ve KANITLANMAMIŞ şifre kimliğini iptal et.
+ *    bağla, doğrulanmış işaretle, KANITLANMAMIŞ şifre kimliğini ve o şifreyle açılmış bütün
+ *    web oturumlarını iptal et (#537).
  *    (Meşru kullanıcı "şifremi unuttum" ile yeniden belirleyebilir; o akış da
  *    e-posta sahipliği ister, yani güvenli.)
  *
@@ -24,6 +26,7 @@
 
 const prisma = require('../utils/prisma');
 const { logSecurityEvent, EVENTS } = require('../middleware/securityLogger');
+const { revokeAllWebSessions } = require('./webSessionService');
 
 /**
  * @param {object} existingByEmail aynı e-postalı mevcut user kaydı
@@ -46,6 +49,10 @@ async function linkGoogleToExistingAccount(existingByEmail, decoded, ctx = {}) {
   });
 
   if (revokePassword) {
+    // #537: kanıtlanmamış şifreyle daha önce açılmış web oturumları da kimlik bilgisinin
+    // parçasıdır — şifre silinip oturum yaşarsa devralma önlemi web yolundan delinir.
+    // Çağıranın (web Google girişi) bu istekte açacağı YENİ oturumdan ÖNCE çalışır.
+    await revokeAllWebSessions(user.id, 'account_link_password_revoked');
     logSecurityEvent(EVENTS.ACCOUNT_LINK_PASSWORD_REVOKED, {
       userId: user.id,
       ip: ctx.ip,

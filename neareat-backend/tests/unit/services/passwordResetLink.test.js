@@ -28,12 +28,20 @@ function load() {
 }
 
 describe('sendPasswordResetEmail — role göre bağlantı', () => {
-  it.each(['RESTAURANT', 'ADMIN'])('%s → PUBLIC_WEB_ORIGIN/panel/sifre-sifirla?token=', async (role) => {
+  it('RESTAURANT → PUBLIC_WEB_ORIGIN/panel/sifre-sifirla?token=', async () => {
     const { sendPasswordResetEmail } = load();
-    await sendPasswordResetEmail('r@x.com', 'Restoran', 'tok-1', { role });
+    await sendPasswordResetEmail('r@x.com', 'Restoran', 'tok-1', { role: 'RESTAURANT' });
     const { html } = mockSend.mock.calls[0][0];
     expect(html).toContain('https://panel.eatlas.test/panel/sifre-sifirla?token=tok-1');
     expect(html).not.toContain('/reset-password?token=');
+  });
+
+  it('ADMIN → Faz 2\'ye kadar mevcut bağlantı (panel admin girişi yok)', async () => {
+    const { sendPasswordResetEmail } = load();
+    await sendPasswordResetEmail('a@x.com', 'Admin', 'tok-a', { role: 'ADMIN' });
+    const { html } = mockSend.mock.calls[0][0];
+    expect(html).toContain('https://eatlas.test/reset-password?token=tok-a');
+    expect(html).not.toContain('/panel/');
   });
 
   it('USER → mevcut uygulama bağlantısı', async () => {
@@ -58,7 +66,29 @@ describe('sendPasswordResetEmail — role göre bağlantı', () => {
 
   it('token URL kodlanır', () => {
     const { buildPasswordResetLink } = load();
-    expect(buildPasswordResetLink('a b&c', 'ADMIN'))
+    expect(buildPasswordResetLink('a b&c', 'RESTAURANT'))
       .toBe('https://panel.eatlas.test/panel/sifre-sifirla?token=a%20b%26c');
+  });
+});
+
+describe('sendVerificationEmail — role göre bağlantı', () => {
+  it('RESTAURANT → PUBLIC_WEB_ORIGIN/panel/eposta-dogrula?token=', async () => {
+    const { sendVerificationEmail } = load();
+    await sendVerificationEmail('r@x.com', 'Restoran', 'v-1', { role: 'RESTAURANT' });
+    const { html } = mockSend.mock.calls[0][0];
+    expect(html).toContain('https://panel.eatlas.test/panel/eposta-dogrula?token=v-1');
+    expect(html).not.toContain('/verify-email?token=');
+  });
+
+  it.each([['USER'], ['ADMIN'], [undefined]])('%s → mevcut /verify-email bağlantısı', async (role) => {
+    const { sendVerificationEmail } = load();
+    await sendVerificationEmail('u@x.com', 'Kullanıcı', 'v-2', role ? { role } : undefined);
+    expect(mockSend.mock.calls[0][0].html).toContain('https://eatlas.test/verify-email?token=v-2');
+  });
+
+  it('PUBLIC_WEB_ORIGIN yoksa restoran da mevcut bağlantıya düşer', () => {
+    delete process.env.PUBLIC_WEB_ORIGIN;
+    const { buildVerificationLink } = load();
+    expect(buildVerificationLink('t', 'RESTAURANT')).toBe('https://eatlas.test/verify-email?token=t');
   });
 });
