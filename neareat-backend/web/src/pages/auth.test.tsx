@@ -144,6 +144,17 @@ describe('Şifre sıfırlama', () => {
     expect(screen.getByRole('link', { name: 'Giriş yap' })).toHaveAttribute('href', '/giris');
   });
 
+  it('backend diğer oturumları kapatamadıysa (webSessionsRevoked:false) "kapatıldı" demez', async () => {
+    vi.mocked(authSvc.resetPassword).mockResolvedValue({ message: 'ok', webSessionsRevoked: false });
+    renderRoute(<ResetPasswordPage />, { path: '/sifre-sifirla', initial: '/sifre-sifirla?token=abc' });
+    fireEvent.change(screen.getByLabelText('Yeni şifre'), { target: { value: 'yenisifre1' } });
+    fireEvent.change(screen.getByLabelText('Yeni şifre (tekrar)'), { target: { value: 'yenisifre1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Şifreyi güncelle' }));
+    expect(await screen.findByText('Şifreniz güncellendi')).toBeInTheDocument();
+    expect(screen.queryByText(/diğer oturumlarınız kapatıldı/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Diğer cihazlardaki oturumlar kapatılamadı/)).toBeInTheDocument();
+  });
+
   it('geçersiz token → ayrı durum + yeni bağlantı iste', async () => {
     vi.mocked(authSvc.resetPassword).mockRejectedValue(axiosError(400, { error: 'Geçersiz veya süresi dolmuş sıfırlama bağlantısı' }));
     renderRoute(<ResetPasswordPage />, { path: '/sifre-sifirla', initial: '/sifre-sifirla?token=bad' });

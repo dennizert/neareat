@@ -28,6 +28,8 @@ export default function ResetPasswordPage() {
   const [pw2Error, setPw2Error] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Backend `webSessionsRevoked:false` dönerse diğer oturumların kapandığını İDDİA etme.
+  const [sessionsRevoked, setSessionsRevoked] = useState(true);
 
   async function sendLink(e?: FormEvent) {
     e?.preventDefault();
@@ -60,7 +62,8 @@ export default function ResetPasswordPage() {
     setBusy(true);
     setError(null);
     try {
-      await resetPassword(token, pw);
+      const res = await resetPassword(token, pw);
+      setSessionsRevoked(res?.webSessionsRevoked !== false);
       setView('done');
     } catch (ex) {
       const msg = getErrorMessage(ex, '');
@@ -116,7 +119,9 @@ export default function ResetPasswordPage() {
       {view === 'done' && (
         <div style={{ padding: 'var(--space-4) 0' }}>
           <EmptyState icon="check-circle" tone="success" title="Şifreniz güncellendi" action={<Link className="btn btn-primary" to="/giris">Giriş yap</Link>}>
-            Açık olan diğer oturumlarınız kapatıldı. Yeni şifrenizle giriş yapabilirsiniz.
+            {sessionsRevoked
+              ? 'Açık olan diğer oturumlarınız kapatıldı. Yeni şifrenizle giriş yapabilirsiniz.'
+              : 'Yeni şifrenizle giriş yapabilirsiniz. Diğer cihazlardaki oturumlar kapatılamadı; girişten sonra "Tüm cihazlardan çıkış" yapmanızı öneririz.'}
           </EmptyState>
         </div>
       )}
