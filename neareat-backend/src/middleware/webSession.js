@@ -25,7 +25,49 @@ const ERRORS = Object.freeze({
   ORIGIN_INVALID: { error: 'Güvenlik doğrulaması başarısız. Sayfayı yenileyip tekrar deneyin.', code: 'ORIGIN_INVALID' },
   CSRF_INVALID: { error: 'Güvenlik doğrulaması başarısız. Sayfayı yenileyip tekrar deneyin.', code: 'CSRF_INVALID' },
   SUSPENDED: { error: 'Hesabınız askıya alınmıştır.' },
+  EMAIL_NOT_VERIFIED: {
+    error: 'Paneli kullanabilmek için e-posta adresinizi doğrulamanız gerekiyor. Gelen kutunuzdaki bağlantıya tıklayın ya da yeni bir doğrulama e-postası isteyin.',
+    code: 'EMAIL_NOT_VERIFIED',
+  },
 });
+
+// E-postası doğrulanmamış RESTAURANT'ın çerezle erişebildiği uçlar (kullanıcı kararı,
+// #534 düzeltme turu): oturumu okuma, çıkış ve doğrulamanın kendisi. Geri kalan her şey
+// 403 EMAIL_NOT_VERIFIED. Bearer (mobil) yolu bu kapıya HİÇ girmez.
+const EMAIL_UNVERIFIED_ALLOWED = Object.freeze([
+  'GET /api/auth/web/session',
+  'POST /api/auth/web/logout',
+  'POST /api/auth/web/logout-all',
+  'POST /api/auth/verify-email',
+  'POST /api/auth/resend-verification',
+]);
+
+function requestSignature(req) {
+  const pathOnly = String(req.originalUrl || req.url || '').split('?')[0].replace(/\/+$/, '');
+  return `${String(req.method).toUpperCase()} ${pathOnly}`;
+}
+
+// Oturumu "dokunmadan" doğrulayan uçlar: panelin görünür sekmede periyodik yokladığı
+// uçlar kullanıcı etkinliği değildir; boşta kalma süresini (72 sa) uzatırlarsa açık
+// bırakılmış bir sekme oturumu hiç düşürmez.
+const NO_TOUCH_REQUESTS = Object.freeze([
+  'GET /api/notifications/unread-count',
+]);
+
+/** Saf karar: bu istek oturumun boşta kalma süresini uzatmalı mı? */
+function shouldTouchSession(req) {
+  const sig = requestSignature(req).replace(/^HEAD /, 'GET ');
+  return !NO_TOUCH_REQUESTS.includes(sig);
+}
+
+/** Saf karar: bu çerezli istek e-posta doğrulaması istemeli mi? */
+function requiresVerifiedEmail(user, req) {
+  if (!user || user.role !== 'RESTAURANT' || user.emailVerified === true) return false;
+  const sig = requestSignature(req);
+  // HEAD, GET ile aynı ucu okur.
+  const asGet = sig.replace(/^HEAD /, 'GET ');
+  return !EMAIL_UNVERIFIED_ALLOWED.includes(sig) && !EMAIL_UNVERIFIED_ALLOWED.includes(asGet);
+}
 
 function getSessionCookie(req) {
   return readCookie(req.headers.cookie, WEB_SESSION_COOKIE);
@@ -85,7 +127,7 @@ async function authenticateWithCookie(req, res, next) {
   const rawId = getSessionCookie(req);
   let resolved;
   try {
-    resolved = await resolveWebSession(rawId);
+    resolved = await resolveWebSession(rawId, { touch: shouldTouchSession(req) });
   } catch (err) {
     return next(err);
   }
@@ -110,6 +152,10 @@ async function authenticateWithCookie(req, res, next) {
 
   if (enforceWriteGuards(req, res, session)) return undefined;
 
+  if (requiresVerifiedEmail(user, req)) {
+    return res.status(403).json(ERRORS.EMAIL_NOT_VERIFIED);
+  }
+
   req.user = user;
   req.webSession = session;
   req.authMethod = 'cookie';
@@ -132,4 +178,8 @@ module.exports = {
   enforceWriteGuards,
   authenticateWithCookie,
   requireWebSession,
+  requiresVerifiedEmail,
+  shouldTouchSession,
+  EMAIL_UNVERIFIED_ALLOWED,
+  NO_TOUCH_REQUESTS,
 };

@@ -44,9 +44,26 @@ const BRAND = {
   cream: '#FBF7F2',
 };
 
+// Web panelini kullanan roller: e-posta doğrulama ve şifre sıfırlama bağlantıları bu roller
+// için panele (/panel/...) gider; USER mevcut uygulama ara sayfalarına (neareat://).
+// ADMIN Faz 2'ye (web admin girişi + 2FA) kadar mevcut akışta kalır: panel girişi admini
+// reddettiği için bağlantı çıkmaz sokağa giderdi. PUBLIC_WEB_ORIGIN tanımlı değilse
+// (geliştirme) mevcut bağlantıya düşülür — üretimde validateEnv zorunlu kılar.
+const PANEL_ROLES = ['RESTAURANT'];
+
 // E-posta doğrulama maili (token'lı link, 24 saat geçerli).
-async function sendVerificationEmail(email, displayName, token) {
-  const link = `${BASE_URL}/verify-email?token=${token}`;
+// RESTAURANT e-posta doğrulamasını web panelinde yapar (/panel/eposta-dogrula); USER için
+// mevcut /verify-email → neareat:// akışı değişmez. Rol ayrımı sıfırlama bağlantısıyla aynı.
+function buildVerificationLink(token, role) {
+  const webOrigin = getPublicWebOrigin();
+  if (webOrigin && PANEL_ROLES.includes(role)) {
+    return `${webOrigin}/panel/eposta-dogrula?token=${encodeURIComponent(token)}`;
+  }
+  return `${BASE_URL}/verify-email?token=${token}`;
+}
+
+async function sendVerificationEmail(email, displayName, token, { role } = {}) {
+  const link = buildVerificationLink(token, role);
   await sendWithTimeout({
     from: FROM,
     to: [email],
@@ -62,15 +79,10 @@ async function sendVerificationEmail(email, displayName, token) {
   }, 'Doğrulama e-postası gönderimi');
 }
 
-// Şifre sıfırlama maili (token'lı link, 1 saat geçerli).
-// #525 — panel kullanan roller (RESTAURANT/ADMIN) sıfırlamayı web panelinde yapar; USER
-// mevcut uygulama ara sayfasına (/reset-password → neareat://) gider. PUBLIC_WEB_ORIGIN
-// tanımlı değilse (geliştirme) mevcut bağlantıya düşülür — üretimde validateEnv zorunlu kılar.
-const PANEL_RESET_ROLES = ['RESTAURANT', 'ADMIN'];
-
+// Şifre sıfırlama maili (token'lı link, 1 saat geçerli). Rol ayrımı: PANEL_ROLES.
 function buildPasswordResetLink(token, role) {
   const webOrigin = getPublicWebOrigin();
-  if (webOrigin && PANEL_RESET_ROLES.includes(role)) {
+  if (webOrigin && PANEL_ROLES.includes(role)) {
     return `${webOrigin}/panel/sifre-sifirla?token=${encodeURIComponent(token)}`;
   }
   return `${BASE_URL}/reset-password?token=${token}`;
@@ -170,4 +182,6 @@ function escapeHtml(str) {
   ));
 }
 
-module.exports = { sendVerificationEmail, sendPasswordResetEmail, sendWelcomeEmail, buildPasswordResetLink };
+module.exports = {
+  sendVerificationEmail, sendPasswordResetEmail, sendWelcomeEmail, buildPasswordResetLink, buildVerificationLink,
+};

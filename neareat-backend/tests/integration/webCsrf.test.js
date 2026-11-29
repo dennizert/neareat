@@ -117,7 +117,7 @@ describe('CSRF + Origin (çerezle gelen yazma istekleri)', () => {
       .set('Cookie', cookie).set('X-CSRF-Token', csrf);
     if (origin) req.set('Origin', origin);
     const res = await req;
-    // Yabancı origin CORS katmanında zaten reddedilir (mevcut davranış, 500); izinli
+    // Yabancı origin CORS katmanında reddedilir (403, CORS_REJECTED); izinli
     // ama panel olmayan origin ve Origin'siz istek CSRF katmanında 403 alır.
     if (origin === 'https://kotu.example') {
       expect(res.status).not.toBe(200);
@@ -199,10 +199,10 @@ describe('CORS / PUBLIC_WEB_ORIGIN', () => {
     expect(res.headers['access-control-allow-origin']).toBe('https://baska-izinli.test');
   });
 
-  it('listede olmayan origin → mevcut hata davranışı (izin başlığı yok, hata)', async () => {
+  it('listede olmayan origin → reddedilir: izin başlığı yok, 403 (5xx değil)', async () => {
     const res = await request(app).get('/health').set('Origin', 'https://kotu.example');
     expect(res.headers['access-control-allow-origin']).toBeUndefined();
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(403);
   });
 
   it('Origin\'siz istek (mobil) eskisi gibi geçer', async () => {

@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const authenticate = require('../middleware/auth');
 const { requireRestaurant } = require('../middleware/roles');
+const aiRateLimit = require('../middleware/aiRateLimit');
 const {
   registerRestaurant, getMyProfile, updateHours,
   uploadMenuItem, getMenuItemData, deleteMenuItem,
@@ -22,7 +23,8 @@ router.put('/info', authenticate, requireRestaurant, updateInfo);
 router.put('/announcement', authenticate, requireRestaurant, updateAnnouncement);
 router.get('/stats', authenticate, requireRestaurant, getStats);
 router.get('/analytics', authenticate, requireRestaurant, getAnalytics);
-router.get('/report', authenticate, requireRestaurant, getWeeklyReport);
+// Claude çağrısı: kullanıcı başına AI hız sınırı + serviste günlük önbellek.
+router.get('/report', authenticate, requireRestaurant, aiRateLimit, getWeeklyReport);
 router.get('/occupancy', authenticate, requireRestaurant, getOccupancy);
 router.get('/reviews', authenticate, requireRestaurant, getMyReviews);
 
