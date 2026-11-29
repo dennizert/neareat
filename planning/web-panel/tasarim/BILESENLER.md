@@ -181,7 +181,7 @@ Yan menüdeki soluk öğeler (Bilgiler, Saatler, Menü, Yorumlar, İndirim, Kamp
 
 ### Metin ve biçim kuralları
 
-- Para: `1.299,90 ₺` (nokta binlik, virgül ondalık, sembol sonda). Yüzde: `%22`. Tarih: `28 Kas 2026` ya da `28 Kasım 2026, Cuma`. Saat: `19:00`.
+- Para: `1.499,99 ₺` (nokta binlik, virgül ondalık, sembol sonda). Yüzde: `%22`. Tarih: `28 Kas 2026` ya da `28 Kasım 2026, Cuma`. Saat: `19:00`.
 - Hata mesajları mobil ve backend ile aynı metni kullanır (ör. "Red nedeni girilmesi zorunludur.", "Vergi numarası 10 haneli olmalı.", "Rezerve koltuk 1-5000 arasında olmalıdır.").
 - Marka adı arayüzde "Eatlas". Logo gradyan metindir, erişilebilir adı `aria-label="Eatlas"`.
 

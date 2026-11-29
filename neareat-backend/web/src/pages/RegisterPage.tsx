@@ -276,7 +276,7 @@ export default function RegisterPage() {
               <dt>Vergi levhası</dt><dd>{f.taxCertificate ? <span className="badge badge-success">Yüklendi</span> : <span className="badge badge-warning">Yüklenmedi</span>}</dd>
             </dl>
             <div style={{ marginTop: 'var(--space-4)' }}>
-              <Alert tone="info">Başvurunuz onaylandığında <strong style={{ display: 'inline' }}>15 gün ücretsiz deneme</strong> başlar. Kart bilgisi istenmez. Deneme sonunda abonelik 1.299,90 ₺/ay'dır.</Alert>
+              <Alert tone="info">Başvurunuz onaylandığında <strong style={{ display: 'inline' }}>1 ay ücretsiz deneme</strong> başlar. Kart bilgisi istenmez. Deneme sonunda abonelik 1.499,99 ₺/ay'dır.</Alert>
             </div>
             <label className="check" style={{ marginTop: 'var(--space-3)' }}>
               <input type="checkbox" checked={f.consent} onChange={(e) => set('consent', e.target.checked)} aria-invalid={errors.consent ? 'true' : undefined} />

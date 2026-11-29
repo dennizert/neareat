@@ -6,7 +6,7 @@ Bağlayıcı kararlar (IS-EMRI.md, "Kullanıcı kararları — 2026-11-27"):
 
 - **K2:** Şirket bilgileri yer tutucu.
 - **K3:** Fatura mali müşavirden elle kesilir, KDV durumu yer tutucu.
-- **K4:** 15 gün kartsız deneme süresi. Deneme süresinde abone olan işletmeden ilk ücret deneme süresinin bittiği gün çekilir.
+- **K4:** 1 ay (30 gün) kartsız deneme süresi. Deneme süresinde abone olan işletmeden ilk ücret deneme süresinin bittiği gün çekilir.
 - **K5:** 3 gün tolerans, dönem sonu iptal, kısmi iade yok.
 
 ## Dosyalar
@@ -77,7 +77,7 @@ Metinlerde bilerek hiçbir kanun maddesi numarası verilmedi. Atıflar hukukçu 
 
 | No | Soru | Etkilediği dosyalar |
 |---|---|---|
-| M1 | 1.299,90 TL KDV dahil mi gösterilmeli, oran nedir? | 01, 02, 03, 06 |
+| M1 | 1.499,99 TL KDV dahil mi gösterilmeli, oran nedir? | 01, 02, 03, 06 |
 | M2 | Elle kesilecek fatura: alıcıya göre e-fatura mı e-arşiv mi? Düzenleme süresi ve gönderim yolu? | 01, 03 |
 | M3 | Tam iadede iade faturası mı, fatura iptali mi? | 04 |
 | M4 | Fatura ve ödeme kayıtlarının saklama süresi (Gizlilik Politikası'nda 10 yıl yazıyor). | 05 |

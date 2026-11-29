@@ -40,10 +40,10 @@ Hizmet Sağlayıcı kullanıcı sayısı, rezervasyon adedi ya da ciro artışı
 
 ## Madde 4 — Ücret ve ödeme
 
-1. Aylık abonelik ücreti 1.299,90 TL'dir. [YER TUTUCU: KDV dahil / hariç, oran]
+1. Aylık abonelik ücreti 1.499,99 TL'dir. [YER TUTUCU: KDV dahil / hariç, oran]
 2. Ödeme iyzico güvenli ödeme formu üzerinden kartla yapılır. Kart bilgileri Hizmet Sağlayıcı'ya iletilmez ve Hizmet Sağlayıcı tarafından saklanmaz.
 3. Alıcı, sözleşmeyi onaylayarak ücretin her ay aynı gün kartından otomatik olarak çekilmesine izin verir.
-4. Alıcı 15 günlük ücretsiz deneme süresi içinde abone olduysa ilk ücret deneme süresinin bittiği gün çekilir.
+4. Alıcı 1 aylık (30 günlük) ücretsiz deneme süresi içinde abone olduysa ilk ücret deneme süresinin bittiği gün çekilir.
 5. Fatura, tahsilattan sonra [YER TUTUCU: süre] içinde düzenlenir ve Alıcı'nın e-posta adresine gönderilir.
 
 ## Madde 5 — Sözleşmenin kurulması ve süresi

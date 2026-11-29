@@ -128,8 +128,8 @@ export default function RestaurantDashboardScreen() {
         <TouchableOpacity style={styles.trialBanner} onPress={() => navigation.navigate('Paywall', { trigger: 'reservations' })}>
           <Text style={styles.trialBannerText}>
             {trialLeft > 0
-              ? `⏳ Ücretsiz deneme: ${trialLeft} gün kaldı — 1.299,90 ₺/ay ile devam et`
-              : '⏳ Deneme süren doldu — aboneliğini başlat (1.299,90 ₺/ay)'}
+              ? `⏳ Ücretsiz deneme: ${trialLeft} gün kaldı — 1.499,99 ₺/ay ile devam et`
+              : '⏳ Deneme süren doldu — aboneliğini başlat (1.499,99 ₺/ay)'}
           </Text>
         </TouchableOpacity>
       )}

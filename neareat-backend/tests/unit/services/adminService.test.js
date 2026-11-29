@@ -5,7 +5,7 @@
  *
  * Bu, kod tabanındaki EN YÜKSEK YETKİLİ yüzey. Testler refactor sırasında sessizce
  * bozulabilecek koruma ve yan etkileri hedefler: brute-force sayacı, adminin kendini
- * kilitleyememesi, restoran onayındaki 15 günlük trial yan etkisi (S19-1), manuel job
+ * kilitleyememesi, restoran onayındaki 30 günlük trial yan etkisi (S19-1), manuel job
  * tetikleyicilerinin kilitsiz çalışması ve vergi levhasının listede sızmaması.
  */
 
@@ -119,7 +119,7 @@ describe('kullanıcı askıya alma', () => {
 });
 
 describe('restoran onayı — S19-1 trial yan etkisi', () => {
-  it('onayda 15 günlük trial başlatılır', async () => {
+  it('onayda 30 günlük trial başlatılır', async () => {
     prisma.restaurantProfile.update.mockResolvedValue({ id: 'p1', businessName: 'T', user: { id: 'owner-1' } });
     await svc.approveRestaurant(ADMIN_ID, 'p1');
     expect(startTrialForRestaurant).toHaveBeenCalledWith('owner-1');

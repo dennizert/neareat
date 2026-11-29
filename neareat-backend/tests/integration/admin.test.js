@@ -438,7 +438,7 @@ describe('POST /api/admin/restaurants/:id/approve', () => {
     expect(res.status).toBe(403);
   });
 
-  it('S19-1: onayda 15 günlük trial aboneliği başlatır (abonelik yoksa)', async () => {
+  it('S19-1: onayda 30 günlük trial aboneliği başlatır (abonelik yoksa)', async () => {
     mockPrisma.restaurantProfile.update.mockResolvedValue({
       id: 'p-new', businessName: 'X', status: 'APPROVED', approvedAt: new Date(),
       user: { id: 'user-r1', email: 'r@test.com', displayName: 'Owner' },

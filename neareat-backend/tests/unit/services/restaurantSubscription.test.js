@@ -12,17 +12,17 @@ const { trialExpiry, startTrialForRestaurant, RESTAURANT_TRIAL_DAYS } = require(
 beforeEach(() => jest.clearAllMocks());
 
 describe('trialExpiry (pure)', () => {
-  it('now + 15 gün döndürür', () => {
+  it('now + 30 gün (1 ay) döndürür', () => {
     const now = new Date('2026-06-23T00:00:00Z');
     const exp = trialExpiry(now);
     const days = (exp.getTime() - now.getTime()) / (24 * 60 * 60 * 1000);
     expect(days).toBe(RESTAURANT_TRIAL_DAYS);
-    expect(RESTAURANT_TRIAL_DAYS).toBe(15);
+    expect(RESTAURANT_TRIAL_DAYS).toBe(30);
   });
 });
 
 describe('startTrialForRestaurant', () => {
-  it('aboneliği yoksa 15 günlük trial oluşturur', async () => {
+  it('aboneliği yoksa 30 günlük trial oluşturur', async () => {
     mockPrisma.subscription.findUnique.mockResolvedValue(null);
     mockPrisma.subscription.create.mockResolvedValue({ id: 's1' });
     const now = new Date('2026-06-23T00:00:00Z');

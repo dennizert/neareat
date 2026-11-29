@@ -87,7 +87,7 @@ export default function OverviewPage() {
             <div className="section">
               {banner.kind === 'trial' ? (
                 <Alert tone="warning" icon="clock" title={`Ücretsiz denemenizin bitmesine ${banner.days} gün kaldı.`}>
-                  Deneme sonunda abonelik 1.299,90 ₺/ay'dır. Web'den abonelik yakında açılacak.
+                  Deneme sonunda abonelik 1.499,99 ₺/ay'dır. Web'den abonelik yakında açılacak.
                 </Alert>
               ) : (
                 <Alert tone="danger" icon="lock" title="Aboneliğiniz aktif değil.">
