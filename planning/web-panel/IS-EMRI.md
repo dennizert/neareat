@@ -325,3 +325,8 @@ Kullanıcı K1–K10'un tamamında öneriyi kabul etti.
 - **K10:** Faz başına bir merge onayı.
 
 Not: İş emri `docs/` (GitHub Pages) yerine `planning/web-panel/` altına taşındı — planlama belgeleri herkese açık sitede yayınlanmasın.
+- **Faz 1 S1 (2026-11-28):** Vergi levhası Faz 1'de yalnızca JPG/PNG; PDF Faz 2'de web admin ile.
+- **Faz 1 S2 (2026-11-28):** Canlı S3 CORS kuralını ekip PR'da hazırlar (adım adım talimatla), kullanıcı uygular; o zamana kadar web foto ekranı "yakında".
+- **Faz 1 V6 (koordinatör onayı):** `MFA_ENCRYPTION_KEY` zorunluluğu Faz 2'ye ertelendi (Faz 1'de kullanan kod yok).
+- **Faz 1 inceleme kararı (2026-11-28):** Restoran kaydında e-posta doğrulaması açılır (Resend). Doğrulanmış hesapta Google ile giriş şifreyi silmez; mevcut doğrulanmamış restoranlara web'e ilk girişte doğrulama istenir. (Kod incelemesi bulgu 2.)
+- **Faz 1 kapanış kararları (2026-11-29):** Faz 1 web'de Google girişi OLMADAN canlıya çıkar (OAuth origin + `VITE_GOOGLE_WEB_CLIENT_ID` girilince yeniden deploy ile açılır) · hesap kilidi web + mobil, 10 deneme / 15 dk · doğrulanmamış restoranlara ayrı duyuru yok · S3 CORS kuralı sonra (foto ekranı "yakında").
