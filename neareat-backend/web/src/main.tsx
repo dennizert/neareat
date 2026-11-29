@@ -20,6 +20,8 @@ configureApi({
       useSessionStore.getState().clear('expired');
     }
   },
+  // Kullanıcı kararı: doğrulanmamış restoran → engelleyici doğrulama ekranı.
+  onEmailNotVerified: () => useSessionStore.getState().markEmailUnverified(),
 });
 
 // Data router: `useBlocker` (kaydedilmemiş değişiklik uyarısı) için gerekli.

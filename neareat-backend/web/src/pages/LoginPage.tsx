@@ -19,7 +19,9 @@ function ErrorBanner({ kind, google, message }: { kind: AuthErrorKind; google: b
         ? <Alert tone="danger" title="Google hesabınızla giriş yapılamadı.">{message || 'Bu Google hesabıyla restoran paneline giriş yapılamıyor.'}</Alert>
         : <Alert tone="danger" title="E-posta veya şifre hatalı.">Lütfen bilgilerinizi kontrol edip tekrar deneyin.</Alert>;
     case 'role':
-      return <Alert tone="warning" title="Bu panel restoran sahipleri ve yöneticiler içindir.">Kullanıcı hesabınızla Eatlas mobil uygulamasını kullanabilirsiniz.</Alert>;
+      return <Alert tone="warning" title="Bu panel restoran sahipleri içindir.">Kullanıcı hesabınızla Eatlas mobil uygulamasını kullanabilirsiniz.</Alert>;
+    case 'security':
+      return <Alert tone="danger" title="Güvenlik doğrulaması başarısız.">Sayfayı yenileyip tekrar deneyin.</Alert>;
     case 'suspended':
       return <Alert tone="danger" icon="lock" title="Hesabınız askıya alınmıştır.">Destek için info@eatlas.app adresine yazabilirsiniz.</Alert>;
     case 'locked':
@@ -116,7 +118,8 @@ export default function LoginPage() {
       <form className="stack" onSubmit={onSubmit} noValidate>
         {shownNotice === 'expired' && <Alert tone="warning" title="Oturumunuzun süresi doldu.">Devam etmek için tekrar giriş yapın.</Alert>}
         {shownNotice === 'loggedOut' && <Alert tone="success" title="Çıkış yaptınız." />}
-        {shownNotice === 'applicationReceived' && <Alert tone="success" title="Başvurunuz alındı, giriş yapın.">Başvurunuzun durumunu giriş yaptıktan sonra görebilirsiniz.</Alert>}
+        {shownNotice === 'applicationReceived' && <Alert tone="success" title="Başvurunuz alındı, giriş yapın.">Doğrulama e-postası gönderdik. E-postanızı doğrulayıp giriş yaptıktan sonra başvurunuzun durumunu görebilirsiniz.</Alert>}
+        {shownNotice === 'emailVerified' && <Alert tone="success" title="E-posta adresiniz doğrulandı.">Devam etmek için giriş yapın.</Alert>}
         <GoogleSignInButton onCredential={onGoogle} disabled={busy || locked} />
         {error && <ErrorBanner kind={error.kind} google={error.google} message={error.message} />}
         <Field id="email" label="E-posta" error={emailError ?? undefined}>

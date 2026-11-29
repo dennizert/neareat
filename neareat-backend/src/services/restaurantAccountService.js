@@ -24,12 +24,17 @@ const prisma = require('../utils/prisma');
 const { HttpError } = require('../utils/httpError');
 const { isRestaurantActive } = require('../utils/premiumCheck');
 const { signToken } = require('../utils/jwt');
+const { randomUUID } = require('crypto');
+const { hashToken } = require('../utils/tokenHash');
+const { sendVerificationEmail } = require('./emailService');
+const logger = require('../utils/logger');
 const { createNotificationsForUsers, createNotification } = require('./notificationService');
 const { containsOffensiveContent } = require('../utils/contentFilter');
 const { computeReservationAnalytics, computeReviewAnalytics } = require('../utils/restaurantAnalytics');
 const { dailyOccupancySlots } = require('../utils/occupancy');
 const { generateWeeklyReport } = require('./businessReport');
 const s3 = require('./s3');
+const { getRedis, cacheGet, cacheSet } = require('./redis');
 
 const RESTAURANT_SELECT = {
   id: true, userId: true, businessName: true, displayName: true, ownerName: true,
@@ -82,7 +87,12 @@ async function requireProfile(userId, select, notFoundMessage = 'Restoran profil
 
 // ─── Kayıt & profil ──────────────────────────────────────────────────────────
 
-async function registerRestaurant(input) {
+/**
+ * @param {object} input başvuru alanları
+ * @param {{ issueToken?: boolean }} [opts] `issueToken=false` → yanıtta JWT yok (web başvurusu;
+ *   tarayıcı Bearer kullanmaz, oturumu `/api/auth/web/login` ile çerezle açar).
+ */
+async function registerRestaurant(input, { issueToken = true } = {}) {
   const {
     email, password, ownerName, businessName, taxNumber, taxOffice,
     phone, contactEmail, address, businessCategory,
@@ -108,6 +118,9 @@ async function registerRestaurant(input) {
   if (existingTax) throw new HttpError(409, { error: 'Bu vergi numarası zaten kayıtlı' });
 
   const passwordHash = await bcrypt.hash(password, 10);
+  // Kullanıcı kararı (#534 düzeltme turu): restoran e-postası doğrulanır. Ham token yalnızca
+  // e-postada; DB'de HMAC'i (authController.register ile aynı altyapı, 24 saat).
+  const rawVerificationToken = randomUUID();
   // İç içe create: kullanıcı ve profil tek işlemde oluşur (Prisma bunu atomik yürütür).
   const user = await prisma.user.create({
     data: {
@@ -116,6 +129,8 @@ async function registerRestaurant(input) {
       passwordHash,
       authProvider: 'email',
       role: 'RESTAURANT',
+      emailVerificationToken: hashToken(rawVerificationToken),
+      emailVerificationExpiry: new Date(Date.now() + 24 * 60 * 60 * 1000),
       restaurantProfile: {
         create: {
           businessName, ownerName, taxNumber, taxOffice,
@@ -130,11 +145,14 @@ async function registerRestaurant(input) {
     include: { restaurantProfile: true },
   });
 
-  const token = signToken(user.id);
+  // Fire-and-forget: gönderim hatası başvuruyu düşürmez; kullanıcı panelden yeniden ister.
+  sendVerificationEmail(user.email, user.displayName, rawVerificationToken, { role: 'RESTAURANT' })
+    .catch((e) => logger.error('[EMAIL] Restoran doğrulama e-postası gönderilemedi', { error: e.message }));
+
   return {
     user,
     response: {
-      token,
+      ...(issueToken ? { token: signToken(user.id) } : {}),
       user: { id: user.id, email: user.email, role: user.role, displayName: user.displayName },
       restaurantProfile: user.restaurantProfile,
     },
@@ -265,7 +283,7 @@ async function updateDiscount(userId, { starDiscountEnabled }) {
 }
 
 async function activateInstantDiscount(userId, { durationMinutes, percent, note }) {
-  await assertActiveSubscription(userId, 'Anlık indirim tanımlamak Premium üyelik gerektirir.');
+  await assertActiveSubscription(userId, 'Anlık indirim tanımlamak aktif abonelik gerektirir.');
 
   if (!durationMinutes || durationMinutes < 30 || durationMinutes > 1440) {
     throw new HttpError(400, { error: 'Süre 30-1440 dakika arasında olmalı' });
@@ -317,6 +335,20 @@ async function deactivateInstantDiscount(userId) {
 
 // ─── Duyuru ──────────────────────────────────────────────────────────────────
 
+// #536 — Duyuru bildirimi restoran başına Türkiye günü başına EN FAZLA 1 kez gider
+// (kapat/aç döngüsüyle sınırsız bildirim gönderilemesin). Redis `SET NX`: anahtarı ilk
+// alan gönderir. Redis erişilemezse FAIL-CLOSED: bildirim gönderilmez (duyuru yine kaydedilir)
+// — burada yanlışlıkla susmak, yanlışlıkla spam göndermekten zararsızdır.
+async function claimDailyAnnouncementNotify(userId) {
+  const key = `announce-notify:${userId}:${getTurkeyDayStartUtc().toISOString().slice(0, 10)}`;
+  try {
+    const res = await getRedis().set(key, '1', 'EX', 26 * 60 * 60, 'NX');
+    return res === 'OK';
+  } catch {
+    return false;
+  }
+}
+
 async function updateAnnouncement(userId, { announcement, announcementActive }) {
   // Duyuru kullanıcılara gösterilir → içerik filtresi (yorumlar/kampanya ile tutarlı).
   if (announcement && containsOffensiveContent(announcement)) {
@@ -325,8 +357,19 @@ async function updateAnnouncement(userId, { announcement, announcementActive }) 
 
   const prev = await prisma.restaurantProfile.findUnique({
     where: { userId },
-    select: { announcementActive: true, placeId: true, placeName: true, businessName: true },
+    select: { announcementActive: true, placeId: true, placeName: true, businessName: true, status: true },
   });
+
+  // #536 — Duyuruyu YAYINA ALMAK kampanya ile aynı kurala tabidir: onaylı profil + aktif
+  // abonelik/trial. Aksi halde onay bekleyen (herkese açık kayıtla açılmış) bir hesap,
+  // başka bir mekânın favorileyenlerine bildirim gönderebiliyordu. Kapatmak her zaman serbest.
+  if (announcementActive) {
+    if (!prev) throw new HttpError(404, { error: 'Restoran profili bulunamadı' });
+    if (prev.status !== 'APPROVED') {
+      throw new HttpError(403, { error: 'Yalnızca onaylanmış restoranlar duyuru yayınlayabilir' });
+    }
+    await assertActiveSubscription(userId, 'Duyuru yayınlamak aktif abonelik gerektirir.');
+  }
 
   const profile = await prisma.restaurantProfile.update({
     where: { userId },
@@ -339,7 +382,7 @@ async function updateAnnouncement(userId, { announcement, announcementActive }) 
 
   // Duyuru YENİ aktifleştirildiyse favorileyenlere bildirim (fire-and-forget).
   const isNewlyActive = announcementActive && !prev?.announcementActive;
-  if (isNewlyActive && announcement && prev?.placeId) {
+  if (isNewlyActive && announcement && prev?.placeId && (await claimDailyAnnouncementNotify(userId))) {
     prisma.favorite.findMany({
       where: { placeId: prev.placeId },
       select: { userId: true },
@@ -364,8 +407,17 @@ async function updateInfo(userId, input) {
   const { reservationUrl, phone, altPhone, contactEmail, address, displayName, acceptsReservations, tableCount, seatCapacity } = input;
 
   // Rezervasyon kabulünü yalnızca aktif abonelikli restoran AÇABİLİR (kapatmak serbest).
+  // #530: kapı yalnızca false → true GEÇİŞİNDE uygulanır. Web ve mobil formlar alanı her
+  // kayıtta gönderdiği için, zaten açık olanı tekrar `true` göndermek (ör. yalnızca koltuk
+  // kapasitesini değiştirmek) abonelik istememeli.
   if (acceptsReservations === true) {
-    await assertActiveSubscription(userId, 'Rezervasyon kabul etmek Premium üyelik gerektirir.');
+    const current = await prisma.restaurantProfile.findUnique({
+      where: { userId },
+      select: { acceptsReservations: true },
+    });
+    if (current?.acceptsReservations !== true) {
+      await assertActiveSubscription(userId, 'Rezervasyon kabul etmek aktif abonelik gerektirir.');
+    }
   }
   if (tableCount !== undefined && tableCount !== null) {
     const n = parseInt(tableCount);
@@ -464,7 +516,7 @@ async function getMyReviews(userId) {
 // ─── Analitik / doluluk / rapor ──────────────────────────────────────────────
 
 async function getAnalytics(userId) {
-  await assertActiveSubscription(userId, 'Analitik paneli Premium üyelik gerektirir.');
+  await assertActiveSubscription(userId, 'Analitik paneli aktif abonelik gerektirir.');
 
   const profile = await requireProfile(userId, { id: true, placeId: true });
 
@@ -504,8 +556,25 @@ async function getOccupancy(userId, date) {
   };
 }
 
+// İşletme raporu günlük önbelleği (#534 düzeltme turu, madde 5): rapor bir Claude çağrısıdır
+// ve girdisi (rezervasyon/yorum özeti) gün içinde anlamlı değişmez. Anahtar İstanbul takvim
+// gününü içerir → gece yarısı kendiliğinden yenilenir; TTL yalnızca üst sınırdır.
+const REPORT_CACHE_TTL_SECONDS = 24 * 60 * 60;
+
+function istanbulDay(date = new Date(Date.now())) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(date);
+}
+
+function reportCacheKey(userId, date) {
+  return `biz-report:${userId}:${istanbulDay(date)}`;
+}
+
 async function getWeeklyReport(userId) {
-  await assertActiveSubscription(userId, 'İşletme raporu Premium üyelik gerektirir.');
+  await assertActiveSubscription(userId, 'İşletme raporu aktif abonelik gerektirir.');
+
+  const cacheKey = reportCacheKey(userId);
+  const cached = await cacheGet(cacheKey);
+  if (cached && typeof cached.report === 'string') return cached;
 
   const profile = await requireProfile(userId, { id: true, placeId: true });
 
@@ -530,13 +599,16 @@ async function getWeeklyReport(userId) {
   };
 
   const { report, model, fallback } = await generateWeeklyReport(analytics, reviews);
-  return { report, model, fallback, generatedAt: new Date().toISOString() };
+  const result = { report, model, fallback, generatedAt: new Date().toISOString() };
+  // Yedek şablon (AI hatası) önbelleğe alınmaz: sonraki istek gerçek raporu yeniden dener.
+  if (!fallback) await cacheSet(cacheKey, result, REPORT_CACHE_TTL_SECONDS);
+  return result;
 }
 
 // ─── Kampanya ────────────────────────────────────────────────────────────────
 
 async function sendCampaign(userId, { message, audience = 'all' } = {}) {
-  await assertActiveSubscription(userId, 'Kampanya göndermek Premium üyelik gerektirir.');
+  await assertActiveSubscription(userId, 'Kampanya göndermek aktif abonelik gerektirir.');
 
   if (!message || typeof message !== 'string' || message.trim().length < CAMPAIGN_MIN_LENGTH) {
     throw new HttpError(400, { error: `Mesaj en az ${CAMPAIGN_MIN_LENGTH} karakter olmalı` });
@@ -619,7 +691,7 @@ async function createPhotoUploadUrl(userId, { kind, contentType }) {
   }
   // Ürün (PRODUCT) fotoğrafı aktif abonelik gerektirir; mekan (RESTAURANT) fotoğrafı serbest.
   if (kindUpper === 'PRODUCT') {
-    await assertActiveSubscription(userId, 'Ürün fotoğrafı yüklemek Premium üyelik gerektirir.');
+    await assertActiveSubscription(userId, 'Ürün fotoğrafı yüklemek aktif abonelik gerektirir.');
   }
   if (!s3.ALLOWED_CONTENT_TYPES[contentType]) {
     throw new HttpError(400, { error: 'Desteklenmeyen dosya türü. Yalnızca JPEG/PNG/WebP.' });
@@ -635,7 +707,7 @@ async function addPhoto(userId, { kind, url } = {}) {
     throw new HttpError(400, { error: "kind 'RESTAURANT' veya 'PRODUCT' olmalıdır." });
   }
   if (kind === 'PRODUCT') {
-    await assertActiveSubscription(userId, 'Ürün fotoğrafı yüklemek Premium üyelik gerektirir.');
+    await assertActiveSubscription(userId, 'Ürün fotoğrafı yüklemek aktif abonelik gerektirir.');
   }
   if (!url || typeof url !== 'string' || !/^https?:\/\//i.test(url.trim())) {
     throw new HttpError(400, { error: 'Geçerli bir url gerekli.' });
@@ -719,6 +791,7 @@ module.exports = {
   createPhotoUploadUrl, addPhoto, listPhotos, deletePhoto,
   // Test ve yeniden kullanım için açılan yardımcılar
   getTurkeyDayStartUtc,
+  reportCacheKey,
   RESTAURANT_SELECT, PHOTO_SELECT, PHOTO_KINDS,
   CAMPAIGN_MIN_LENGTH, CAMPAIGN_MAX_LENGTH, CAMPAIGN_AUDIENCES,
   MAX_PHOTOS_PER_GALLERY,

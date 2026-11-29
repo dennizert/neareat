@@ -65,7 +65,7 @@ describe('Giriş', () => {
     vi.mocked(client.logout).mockResolvedValue();
     renderRoute(<LoginPage />, { path: '/giris', initial: '/giris' });
     fillLogin();
-    expect(await screen.findByText('Bu panel restoran sahipleri ve yöneticiler içindir.')).toBeInTheDocument();
+    expect(await screen.findByText('Bu panel restoran sahipleri içindir.')).toBeInTheDocument();
     expect(client.logout).toHaveBeenCalled();
     expect(useSessionStore.getState().status).toBe('anonymous');
   });
@@ -142,6 +142,17 @@ describe('Şifre sıfırlama', () => {
     expect(await screen.findByText('Şifreniz güncellendi')).toBeInTheDocument();
     expect(authSvc.resetPassword).toHaveBeenCalledWith('abc', 'yenisifre1');
     expect(screen.getByRole('link', { name: 'Giriş yap' })).toHaveAttribute('href', '/giris');
+  });
+
+  it('backend diğer oturumları kapatamadıysa (webSessionsRevoked:false) "kapatıldı" demez', async () => {
+    vi.mocked(authSvc.resetPassword).mockResolvedValue({ message: 'ok', webSessionsRevoked: false });
+    renderRoute(<ResetPasswordPage />, { path: '/sifre-sifirla', initial: '/sifre-sifirla?token=abc' });
+    fireEvent.change(screen.getByLabelText('Yeni şifre'), { target: { value: 'yenisifre1' } });
+    fireEvent.change(screen.getByLabelText('Yeni şifre (tekrar)'), { target: { value: 'yenisifre1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Şifreyi güncelle' }));
+    expect(await screen.findByText('Şifreniz güncellendi')).toBeInTheDocument();
+    expect(screen.queryByText(/diğer oturumlarınız kapatıldı/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Diğer cihazlardaki oturumlar kapatılamadı/)).toBeInTheDocument();
   });
 
   it('geçersiz token → ayrı durum + yeni bağlantı iste', async () => {

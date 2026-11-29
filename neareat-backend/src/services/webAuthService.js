@@ -20,6 +20,9 @@ const { verifyGoogleIdToken } = require('./googleAuth');
 const { linkGoogleToExistingAccount } = require('./googleAccountLink');
 const { createWebSession, WEB_SESSION_ROLES } = require('./webSessionService');
 const { logSecurityEvent, EVENTS } = require('../middleware/securityLogger');
+const {
+  isLoginLocked, registerLoginFailure, clearLoginFailures, LOCKED_BODY,
+} = require('./loginAttempts');
 
 // authController.loginEmail ile aynı timing-safe dummy hash: kullanıcı yokken de bcrypt
 // süresi harcanır → yanıt süresinden hesabın varlığı anlaşılamaz.
@@ -45,10 +48,23 @@ function logFailure(ctx, reason) {
  * @returns {Promise<{ user: object, rawId: string, maxAgeSeconds: number }>}
  */
 async function loginWithPassword({ email, password }, ctx = {}) {
+  // Mobil login/email ile ORTAK hesap bazlı sayaç (services/loginAttempts.js).
+  if (await isLoginLocked(email)) {
+    logSecurityEvent(EVENTS.LOGIN_ACCOUNT_LOCKED, { ip: ctx.ip, path: ctx.path, requestId: ctx.requestId });
+    throw new HttpError(429, LOCKED_BODY);
+  }
+
   const user = await prisma.user.findUnique({ where: { email } });
   const valid = await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH);
 
-  if (!user || !user.passwordHash || !valid || !canOpenWebSession(user)) {
+  if (!user || !user.passwordHash || !valid) {
+    await registerLoginFailure(email);
+    logFailure(ctx, 'web_login_failed');
+    throw new HttpError(401, INVALID_CREDENTIALS);
+  }
+  // Şifre doğru: sayaç sıfırlanır (rol uygun olmasa bile — mobil girişi kilitli kalmasın).
+  await clearLoginFailures(email);
+  if (!canOpenWebSession(user)) {
     logFailure(ctx, 'web_login_failed');
     throw new HttpError(401, INVALID_CREDENTIALS);
   }

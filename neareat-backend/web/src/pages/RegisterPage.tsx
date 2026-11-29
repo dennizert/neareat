@@ -50,6 +50,7 @@ export default function RegisterPage() {
   const navigate = useNavigate();
   const loginEmail = useSessionStore((s) => s.loginEmail);
   const setNotice = useSessionStore((s) => s.setNotice);
+  const setVerificationJustSent = useSessionStore((s) => s.setVerificationJustSent);
   const [step, setStep] = useState(0);
   const [f, setF] = useState<RegisterForm>(EMPTY_FORM);
   const [errors, setErrors] = useState<RegisterErrors>({});
@@ -147,7 +148,9 @@ export default function RegisterPage() {
       setBusy(false);
       return;
     }
-    // V4: başvurudan sonra web oturumu açılır → "inceleniyor". Açılamazsa giriş ekranına.
+    // V4: başvurudan sonra web oturumu açılır. Backend kayıtta doğrulama e-postası gönderir →
+    // doğrulama ekranı "Doğrulama e-postası gönderdik" bilgisini gösterir. Açılamazsa girişe.
+    setVerificationJustSent(true);
     try {
       await loginEmail(payload.email, payload.password);
       navigate('/basvuru-durumu', { replace: true });

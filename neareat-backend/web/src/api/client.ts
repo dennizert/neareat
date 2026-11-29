@@ -35,10 +35,17 @@ const AUTH_FLOW_PATHS = [
   WEB_SESSION_CONTRACT.login,
   WEB_SESSION_CONTRACT.google,
   WEB_SESSION_CONTRACT.session,
+  WEB_SESSION_CONTRACT.logout,
+  WEB_SESSION_CONTRACT.logoutAll,
   '/auth/forgot-password',
   '/auth/reset-password',
   '/restaurant-account/register',
+  '/auth/verify-email',
 ];
+
+/** Uzun süren çağrılar: 5 MB'lık başvuru gövdesi, AI rapor (backend bütçesi 60 sn). */
+export const LONG_TIMEOUT_MS = 60000;
+export const EMAIL_NOT_VERIFIED_CODE = 'EMAIL_NOT_VERIFIED';
 
 const SAFE_METHODS = ['get', 'head', 'options'];
 
@@ -56,6 +63,8 @@ export function getCsrfToken(): string | null {
 interface ApiHooks {
   /** Korumalı bir istek 401 aldığında (oturum bitti / başka sekmede çıkış yapıldı). */
   onUnauthorized?: () => void;
+  /** Herhangi bir istek `403 { code: 'EMAIL_NOT_VERIFIED' }` aldığında. */
+  onEmailNotVerified?: () => void;
 }
 let hooks: ApiHooks = {};
 export function configureApi(next: ApiHooks): void {
@@ -92,7 +101,6 @@ api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 type RetriableConfig = InternalAxiosRequestConfig & { _csrfRetried?: boolean };
 
 export const CSRF_ERROR_CODES = ['CSRF_INVALID', 'ORIGIN_INVALID'];
-export const SESSION_INVALID_CODE = 'WEB_SESSION_INVALID';
 
 /**
  * 403'ün CSRF/Origin reddi olup olmadığı (#534: `CSRF_INVALID` / `ORIGIN_INVALID`). Abonelik/
@@ -114,17 +122,28 @@ api.interceptors.response.use(
     const body = error.response?.data;
 
     // 403 CSRF: oturum bilgisini BİR KEZ yeniden çek (token döner) ve isteği tekrarla.
-    if (config && isCsrfError(status, body) && !config._csrfRetried) {
+    // Oturum öncesi uçlarda (giriş vb.) yeniden deneme yok: orada token zaten yok.
+    if (config && isCsrfError(status, body) && !config._csrfRetried && !isAuthFlowPath(config)) {
       config._csrfRetried = true;
+      let fresh: WebSessionPayload | null | undefined;
       try {
-        const fresh = await fetchSession();
-        if (fresh) {
-          config.headers.set(WEB_SESSION_CONTRACT.csrfHeader, fresh.csrfToken);
-          return api.request(config);
-        }
+        fresh = await fetchSession();
       } catch {
-        // yeniden çekme başarısız → özgün hata aşağıda fırlatılır
+        fresh = undefined; // ağ/5xx → özgün hata aşağıda fırlatılır
       }
+      if (fresh) {
+        config.headers.set(WEB_SESSION_CONTRACT.csrfHeader, fresh.csrfToken);
+        return api.request(config);
+      }
+      if (fresh === null) {
+        // Oturum bu arada bitmiş: "sayfayı yenileyin" yerine girişe yönlendir.
+        hooks.onUnauthorized?.();
+        return Promise.reject(error);
+      }
+    }
+
+    if (status === 403 && body && typeof body === 'object' && (body as { code?: unknown }).code === EMAIL_NOT_VERIFIED_CODE) {
+      hooks.onEmailNotVerified?.();
     }
 
     if (status === 401 && !isAuthFlowPath(config)) {
@@ -204,20 +223,38 @@ export async function loginWithGoogle(credential: string): Promise<WebSessionPay
   return fetchSession();
 }
 
-export async function logout(): Promise<void> {
+/**
+ * Çıkış YALNIZCA sunucu onaylarsa (204) ya da oturum zaten yoksa (401) başarılı sayılır.
+ * Ağ/5xx/CSRF hatasında fırlatır: HttpOnly çerez ve sunucu satırı duruyor olabilir, yerel
+ * durumu düşürmek "çıkış yapıldı" yanılgısı yaratır (paylaşılan bilgisayar riski).
+ */
+async function serverLogout(path: string): Promise<void> {
   try {
-    await api.post(WEB_SESSION_CONTRACT.logout);
-  } finally {
-    setCsrfToken(null);
+    await api.post(path);
+  } catch (err) {
+    if (getStatus(err) !== 401) throw err;
   }
+  setCsrfToken(null);
 }
 
-export async function logoutAll(): Promise<void> {
-  try {
-    await api.post(WEB_SESSION_CONTRACT.logoutAll);
-  } finally {
-    setCsrfToken(null);
-  }
+export function logout(): Promise<void> {
+  return serverLogout(WEB_SESSION_CONTRACT.logout);
+}
+
+export function logoutAll(): Promise<void> {
+  return serverLogout(WEB_SESSION_CONTRACT.logoutAll);
+}
+
+/** `POST /api/auth/verify-email` — e-postadaki bağlantının token'ı (oturum gerekmez). */
+export async function verifyEmail(token: string): Promise<{ message: string }> {
+  const { data } = await api.post('/auth/verify-email', { token });
+  return data;
+}
+
+/** `POST /api/auth/resend-verification` — oturum + CSRF ister; 429 throttle. */
+export async function resendVerification(): Promise<{ message: string }> {
+  const { data } = await api.post('/auth/resend-verification');
+  return data;
 }
 
 /** Oturumdaki restoranın onay durumu. Session yanıtında yoksa `/restaurant-account/me`. */
@@ -233,12 +270,13 @@ export async function fetchRestaurantSummary(session: WebSessionPayload): Promis
   };
 }
 
-export type AuthErrorKind = 'invalid' | 'role' | 'suspended' | 'locked' | 'network' | 'unknown';
+export type AuthErrorKind = 'invalid' | 'role' | 'suspended' | 'locked' | 'security' | 'network' | 'unknown';
 
 /**
  * Giriş hatasını ekran durumuna çevirir (#534): 401 → hatalı kimlik (yanlış rol dahil, backend
- * bilinçli olarak ayırt etmez); 403 askı mesajı → askıya alınmış; diğer 403 → yanlış rol;
- * 429 → rate limit (authLimiter).
+ * bilinçli olarak ayırt etmez); 403 `ORIGIN_INVALID`/`CSRF_INVALID` → güvenlik doğrulaması
+ * (yenileyip tekrar dene — yanlış rol DEĞİL); 403 askı mesajı → askıya alınmış; diğer 403 →
+ * yanlış rol; 429 → rate limit (authLimiter).
  */
 export function classifyAuthError(err: unknown): AuthErrorKind {
   if (axios.isAxiosError(err) && !err.response) return 'network';
@@ -249,6 +287,7 @@ export function classifyAuthError(err: unknown): AuthErrorKind {
   if (status === 429) return 'locked';
   if (status === 401) return 'invalid';
   if (status === 403) {
+    if (isCsrfError(status, body)) return 'security';
     if (/suspend/i.test(code) || /askıya/i.test(msg)) return 'suspended';
     return 'role';
   }

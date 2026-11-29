@@ -110,7 +110,9 @@ export default function InfoPage() {
         contactEmail: form.contactEmail.trim(),
         address: form.address.trim(),
         reservationUrl: form.reservationUrl.trim() || undefined,
-        acceptsReservations: form.acceptsReservations,
+        // Yalnızca kullanıcı değiştirdiyse gönderilir: backend bu alanı abonelik kapısına bağlıyor;
+        // her kayıtta göndermek abonesiz restoranın kapasite kaydını da 403'e düşürüyordu (#530).
+        ...(initial && form.acceptsReservations !== initial.acceptsReservations ? { acceptsReservations: form.acceptsReservations } : {}),
         tableCount: form.tableCount.trim() ? Number(form.tableCount) : null,
         seatCapacity: form.seatCapacity.trim() ? Number(form.seatCapacity) : null,
       });

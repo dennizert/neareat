@@ -2,7 +2,7 @@
  * Restoran hesabı servisi — mobil `neareat-mobile/src/services/restaurantAccount.ts`'in AYNASI
  * (aynı fonksiyon adları ve parametreler). Uçlar değişmez; yalnızca kimlik çerezle taşınır.
  */
-import api, { getStatus, getErrorBody } from '../api/client';
+import api, { getStatus, getErrorBody, LONG_TIMEOUT_MS } from '../api/client';
 import type {
   AppReview, RestaurantAnalytics, RestaurantMenuItemMeta, RestaurantPhoto, RestaurantPhotoKind,
   RestaurantProfile, RestaurantStats, WeeklyReport, OpeningHours,
@@ -28,7 +28,8 @@ export interface RegisterRestaurantPayload {
 }
 
 export async function registerRestaurant(payload: RegisterRestaurantPayload) {
-  const { data } = await api.post('/restaurant-account/register', payload);
+  // 5 MB'a yakın gövde (levha base64): genel 20 sn zaman aşımı yavaş bağlantıda yetmez.
+  const { data } = await api.post('/restaurant-account/register', payload, { timeout: LONG_TIMEOUT_MS });
   return data as { token: string; user: { id: string; email: string; role: string; displayName: string }; restaurantProfile: RestaurantProfile };
 }
 
@@ -183,7 +184,8 @@ export async function getRestaurantAnalytics(): Promise<RestaurantAnalytics> {
 }
 
 export async function getWeeklyReport(): Promise<WeeklyReport> {
-  const { data } = await api.get('/restaurant-account/report');
+  // AI özet: backend Anthropic bütçesi 60 sn.
+  const { data } = await api.get('/restaurant-account/report', { timeout: LONG_TIMEOUT_MS });
   return data;
 }
 
