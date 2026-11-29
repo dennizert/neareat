@@ -30,6 +30,7 @@ const { computeReservationAnalytics, computeReviewAnalytics } = require('../util
 const { dailyOccupancySlots } = require('../utils/occupancy');
 const { generateWeeklyReport } = require('./businessReport');
 const s3 = require('./s3');
+const { getRedis } = require('./redis');
 
 const RESTAURANT_SELECT = {
   id: true, userId: true, businessName: true, displayName: true, ownerName: true,
@@ -317,6 +318,20 @@ async function deactivateInstantDiscount(userId) {
 
 // ─── Duyuru ──────────────────────────────────────────────────────────────────
 
+// #536 — Duyuru bildirimi restoran başına Türkiye günü başına EN FAZLA 1 kez gider
+// (kapat/aç döngüsüyle sınırsız bildirim gönderilemesin). Redis `SET NX`: anahtarı ilk
+// alan gönderir. Redis erişilemezse FAIL-CLOSED: bildirim gönderilmez (duyuru yine kaydedilir)
+// — burada yanlışlıkla susmak, yanlışlıkla spam göndermekten zararsızdır.
+async function claimDailyAnnouncementNotify(userId) {
+  const key = `announce-notify:${userId}:${getTurkeyDayStartUtc().toISOString().slice(0, 10)}`;
+  try {
+    const res = await getRedis().set(key, '1', 'EX', 26 * 60 * 60, 'NX');
+    return res === 'OK';
+  } catch {
+    return false;
+  }
+}
+
 async function updateAnnouncement(userId, { announcement, announcementActive }) {
   // Duyuru kullanıcılara gösterilir → içerik filtresi (yorumlar/kampanya ile tutarlı).
   if (announcement && containsOffensiveContent(announcement)) {
@@ -325,8 +340,19 @@ async function updateAnnouncement(userId, { announcement, announcementActive }) 
 
   const prev = await prisma.restaurantProfile.findUnique({
     where: { userId },
-    select: { announcementActive: true, placeId: true, placeName: true, businessName: true },
+    select: { announcementActive: true, placeId: true, placeName: true, businessName: true, status: true },
   });
+
+  // #536 — Duyuruyu YAYINA ALMAK kampanya ile aynı kurala tabidir: onaylı profil + aktif
+  // abonelik/trial. Aksi halde onay bekleyen (herkese açık kayıtla açılmış) bir hesap,
+  // başka bir mekânın favorileyenlerine bildirim gönderebiliyordu. Kapatmak her zaman serbest.
+  if (announcementActive) {
+    if (!prev) throw new HttpError(404, { error: 'Restoran profili bulunamadı' });
+    if (prev.status !== 'APPROVED') {
+      throw new HttpError(403, { error: 'Yalnızca onaylanmış restoranlar duyuru yayınlayabilir' });
+    }
+    await assertActiveSubscription(userId, 'Duyuru yayınlamak aktif abonelik gerektirir.');
+  }
 
   const profile = await prisma.restaurantProfile.update({
     where: { userId },
@@ -339,7 +365,7 @@ async function updateAnnouncement(userId, { announcement, announcementActive }) 
 
   // Duyuru YENİ aktifleştirildiyse favorileyenlere bildirim (fire-and-forget).
   const isNewlyActive = announcementActive && !prev?.announcementActive;
-  if (isNewlyActive && announcement && prev?.placeId) {
+  if (isNewlyActive && announcement && prev?.placeId && (await claimDailyAnnouncementNotify(userId))) {
     prisma.favorite.findMany({
       where: { placeId: prev.placeId },
       select: { userId: true },
