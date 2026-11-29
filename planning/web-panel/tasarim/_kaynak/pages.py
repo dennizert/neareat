@@ -126,7 +126,7 @@ s3 = stepper(3) + f'''<h2>Restoranınızı seçin</h2><p class="muted" style="ma
 <button type="button" class="btn btn-ghost btn-block" style="margin-top:8px">Listede yok, atla</button>''' + nav(3)
 s4 = stepper(4) + f'''<h2>Başvuruyu gönder</h2><p class="muted" style="margin:4px 0 16px">Bilgilerinizi kontrol edin.</p>
 <dl class="summary card" style="box-shadow:none;background:var(--bg-subtle)"><dt>İşletme</dt><dd>Kebapçı Dürüm Evi</dd><dt>Yetkili</dt><dd>Ayşe Yılmaz</dd><dt>Vergi no</dt><dd class="num">1234567890</dd><dt>Kategori</dt><dd>Restoran</dd><dt>Telefon</dt><dd class="num">0532 000 00 00</dd><dt>Seçilen restoran</dt><dd>Kebapçı Dürüm Evi</dd><dt>Vergi levhası</dt><dd><span class="badge badge-success">Yüklendi</span></dd></dl>
-<div class="alert" style="margin-top:16px">{ic('info')}<div class="alert-body">Başvurunuz onaylandığında <strong style="display:inline">15 gün ücretsiz deneme</strong> başlar. Kart bilgisi istenmez. Deneme sonunda abonelik 1.299,90 ₺/ay'dır.</div></div>
+<div class="alert" style="margin-top:16px">{ic('info')}<div class="alert-body">Başvurunuz onaylandığında <strong style="display:inline">1 ay (30 gün) ücretsiz deneme</strong> başlar. Kart bilgisi istenmez. Deneme sonunda abonelik 1.499,99 ₺/ay'dır.</div></div>
 <label class="check"><input type="checkbox"><span><a href="#">Abonelik koşullarını</a> ve <a href="#">KVKK aydınlatma metnini</a> okudum, kabul ediyorum.</span></label>''' + nav(4)
 s5 = f'''<div class="empty" style="padding:var(--space-4) 0"><div class="empty-icon" style="color:var(--warning);background:var(--warning-bg)">{ic('clock')}</div>
 <h2>Başvurunuz inceleniyor</h2><p>Genellikle 1 iş günü içinde sonuçlanır. Sonucu <strong>ayse@kebapci.com</strong> adresine e-postayla bildireceğiz.</p>
@@ -267,16 +267,16 @@ trial_card = f'''<div class="card"><span class="badge badge-info">Ücretsiz dene
   <div class="progress" style="margin:12px 0 8px" role="progressbar" aria-label="Deneme süresi" aria-valuemin="0" aria-valuemax="15" aria-valuenow="6" aria-valuetext="15 günün 6'sı kullanıldı"><span style="width:40%"></span></div>
   <p class="subtle">Deneme 6 Aralık 2026'da biter. Kart bilgisi istenmedi.</p>
   <p class="muted" style="margin-top:12px">Şimdi abone olursanız kartınızdan <strong>deneme bitiminde</strong> çekim yapılır; kalan günleriniz korunur.</p></div>'''
-trial_sub_card = status_card(('Deneme + abonelik başlatıldı','badge-success'),'İlk ödeme 6 Aralık 2026', '<p>Kartınız (•••• 4242) kaydedildi. Deneme bitince 1.299,90 ₺ çekilecek.</p>',
+trial_sub_card = status_card(('Deneme + abonelik başlatıldı','badge-success'),'İlk ödeme 6 Aralık 2026', '<p>Kartınız (•••• 4242) kaydedildi. Deneme bitince 1.499,99 ₺ çekilecek.</p>',
     '<div class="row" style="margin-top:16px"><button class="btn btn-secondary">Kartı güncelle</button><button class="btn btn-ghost">Aboneliği iptal et</button></div>')
-active_card = status_card(('Aktif','badge-success'),'Sonraki ödeme 27 Aralık 2026','<p>1.299,90 ₺ · •••• 4242</p>',
+active_card = status_card(('Aktif','badge-success'),'Sonraki ödeme 27 Aralık 2026','<p>1.499,99 ₺ · •••• 4242</p>',
     '<div class="row" style="margin-top:16px"><button class="btn btn-secondary">Kartı güncelle</button><button class="btn btn-ghost">Aboneliği iptal et</button></div>')
 pastdue_card = f'''<div class="alert alert-danger" role="alert">{ic('alert')}<div class="alert-body"><strong>Ödeme alınamadı.</strong>Kartınızdan çekim yapılamadı. 30 Kasım 2026'ya kadar (3 gün) kartınızı güncellemezseniz panel işlemleri kapanır.</div></div>
   <div style="margin-top:16px">{status_card(('Ödeme bekliyor','badge-danger'),'Kartınızı güncelleyin','<p>Son deneme: 27 Kasım 2026 · •••• 4242</p>','<div class="row" style="margin-top:16px"><button class="btn btn-primary">Kartı güncelle</button></div>')}</div>'''
 cancel_card = status_card(('İptal edildi','badge-warning'),'27 Aralık 2026\'ya kadar erişiminiz sürüyor','<p>Dönem sonunda yenilenmeyecek. Kısmi iade yapılmaz.</p>','<div class="row" style="margin-top:16px"><button class="btn btn-primary">Aboneliği yeniden başlat</button></div>')
 play_card = status_card(('Google Play aboneliği','badge-info'),'Aboneliğiniz Google Play üzerinden','<p>Mevcut aboneliğiniz 14 Ocak 2027\'ye kadar geçerli. Süre bitmeden web\'den abone olmanız gerekmez; bittiğinde buradan devam edebilirsiniz.</p>')
 pay_block = f'''<div class="card plan section"><div class="row-between"><h2>Eatlas Restoran</h2><span class="badge badge-priority no-dot">Tek plan</span></div>
-    <div class="price" style="margin-top:8px">1.299,90 ₺<small> / ay</small></div><p class="subtle">KDV durumu: [YER TUTUCU — mali müşavir onayı]</p>
+    <div class="price" style="margin-top:8px">1.499,99 ₺<small> / ay</small></div><p class="subtle">KDV durumu: [YER TUTUCU — mali müşavir onayı]</p>
     <ul class="feature-list" style="margin-top:16px">{features}</ul></div>
   <div class="card section"><h2 style="font-size:var(--fs-lg)">Ödeme</h2>
     <p class="muted" style="margin:4px 0 12px">Kart bilgileriniz iyzico'nun güvenli formunda girilir; Eatlas kart bilgisi görmez ve saklamaz.</p>
@@ -285,7 +285,7 @@ pay_block = f'''<div class="card plan section"><div class="row-between"><h2>Eatl
     <div class="payment-slot" style="margin-top:12px"><div><div class="empty-icon" style="margin:0 auto 12px;width:56px;height:56px;border-radius:50%;display:grid;place-items:center;background:var(--bg-surface)">{ic('lock')}</div>
       <strong>iyzico ödeme formu burada açılır</strong><p class="subtle" style="margin-top:6px">Kutular işaretlenince yüklenir.<br>Gömme noktası: <code>&lt;div id="iyzipay-checkout-form" class="responsive"&gt;</code></p></div></div>
     <p class="subtle" style="margin-top:12px">Faturanız mali müşavirimiz tarafından düzenlenip iletişim e-postanıza gönderilir.</p></div>'''
-inv_rows = ''.join(f'<tr><td class="cell-primary num">{d}</td><td data-label="Tutar" class="num">1.299,90 ₺</td><td data-label="Durum"><span class="badge {b}">{s}</span></td></tr>' for d,s,b in [('27 Kas 2026','Ödendi','badge-success'),('27 Eki 2026','Ödendi','badge-success')])
+inv_rows = ''.join(f'<tr><td class="cell-primary num">{d}</td><td data-label="Tutar" class="num">1.499,99 ₺</td><td data-label="Durum"><span class="badge {b}">{s}</span></td></tr>' for d,s,b in [('27 Kas 2026','Ödendi','badge-success'),('27 Eki 2026','Ödendi','badge-success')])
 history = f'<div class="card card-flush section"><div class="card-header" style="padding:16px 20px 0"><h2 style="font-size:var(--fs-lg)">Ödeme geçmişi</h2></div><table class="table table-stack"><thead><tr><th>Tarih</th><th>Tutar</th><th>Durum</th></tr></thead><tbody>{inv_rows}</tbody></table></div>'
 app_page('abonelik.html', 'Abonelik · Eatlas Panel', 'restaurant', 'abonelik.html', 'Kebapçı Dürüm Evi', f'''
       <div class="page-head"><div><h1>Abonelik</h1><p>Tek plan, aylık ödeme. İstediğiniz zaman dönem sonunda iptal edebilirsiniz.</p></div></div>
@@ -336,7 +336,7 @@ AB = {'PENDING':('Bekliyor','badge-warning'),'APPROVED':('Onaylı','badge-succes
 arows = ''.join(f'''<tr data-status-row="{s}"{"" if s=="PENDING" else " hidden"}><td class="cell-primary"><span class="cell-title">{n}</span><div class="subtle">{o}</div></td><td data-label="Vergi no" class="num">{v}</td><td data-label="Semt">{c}</td><td data-label="Başvuru" class="num">{d}</td><td data-label="Durum"><span class="badge {AB[s][1]}">{AB[s][0]}</span></td><td class="cell-actions"><button class="btn btn-secondary btn-sm" data-dialog-open="dlg-basvuru" data-name="{n}" data-owner="{o}" data-tax="{v}">İncele</button></td></tr>''' for n,o,v,c,d,s in APPS)
 atabs = ''.join(f'<button class="tab" role="tab" aria-selected="{"true" if k=="PENDING" else "false"}" tabindex="{0 if k=="PENDING" else -1}" data-filter="{k}">{l}<span class="count">{c}</span></button>' for k,l,c in [('PENDING','Bekleyen',4),('APPROVED','Onaylı',1),('REJECTED','Reddedilen',1)])
 app_page('admin-onaylar.html', 'Restoran Onayları · Eatlas Admin', 'admin', 'admin-onaylar.html', 'Sistem Yöneticisi', f'''
-      <div class="page-head"><div><h1>Restoran onayları</h1><p>Onaylanan restoranda 15 günlük deneme otomatik başlar.</p></div></div>
+      <div class="page-head"><div><h1>Restoran onayları</h1><p>Onaylanan restoranda 1 aylık (30 günlük) deneme otomatik başlar.</p></div></div>
       <div class="tabs" role="tablist" aria-label="Başvuru durumu">{atabs}</div>
       <div class="card card-flush"><table class="table table-stack"><caption class="sr-only">Restoran başvuruları</caption><thead><tr><th>İşletme</th><th>Vergi no</th><th>Semt</th><th>Başvuru</th><th>Durum</th><th class="cell-actions">İşlem</th></tr></thead><tbody>{arows}</tbody></table></div>
       <dialog class="modal" id="dlg-basvuru" aria-labelledby="bs-t" style="width:min(640px,calc(100% - 32px))"><form method="dialog">

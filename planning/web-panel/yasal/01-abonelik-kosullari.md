@@ -36,7 +36,7 @@ Eatlas, kullanıcı sayısı, rezervasyon adedi ya da ciro artışı garanti etm
 
 ## 3. Ücretsiz deneme süresi
 
-- Restoran hesabınız Eatlas tarafından onaylandığında **15 günlük ücretsiz deneme süresi** başlar.
+- Restoran hesabınız Eatlas tarafından onaylandığında **1 aylık (30 günlük) ücretsiz deneme süresi** başlar.
 - Deneme süresi için kart bilgisi istenmez. Deneme süresi bittiğinde, abone olmadıysanız sizden hiçbir ücret alınmaz; abonelikle açılan araçlar kapanır.
 - Deneme süresi içinde abone olursanız kartınızdan **ilk ücret deneme süresinin bittiği gün** çekilir. Kalan deneme günleriniz korunur.
 - Deneme süresi her işletme için bir kez verilir. [YER TUTUCU: kampanya dönemlerinde ek deneme süresi verilirse duyurusu ayrıca yapılır.]
@@ -45,13 +45,13 @@ Eatlas, kullanıcı sayısı, rezervasyon adedi ya da ciro artışı garanti etm
 
 ## 4. Ücret ve ödeme
 
-- Abonelik ücreti **aylık 1.299,90 TL**'dir. [YER TUTUCU: KDV dahil / KDV hariç, KDV oranı]
+- Abonelik ücreti **aylık 1.499,99 TL**'dir. [YER TUTUCU: KDV dahil / KDV hariç, KDV oranı]
 - Ödeme yalnızca Eatlas web paneli üzerinden, banka kartı veya kredi kartıyla yapılır.
 - Ödeme altyapısını lisanslı ödeme kuruluşu **iyzico** ([YER TUTUCU: iyzico'nun tam unvanı]) sağlar. Kart bilgilerinizi iyzico'nun güvenli ödeme formuna girersiniz. Kart numaranız, son kullanma tarihiniz ve güvenlik kodunuz Eatlas sunucularına ulaşmaz ve Eatlas tarafından saklanmaz.
 - Ücret, ilk tahsilattan itibaren her ay aynı gün kartınızdan otomatik olarak çekilir. [YER TUTUCU: ilgili ayda o gün yoksa uygulanacak kural; iyzico abonelik ürününün davranışıyla teyit edilecek]
 - Kartınızı web panelindeki abonelik sayfasından istediğiniz zaman güncelleyebilirsiniz.
 
-> **Mali müşavire soru (M1):** 1.299,90 TL KDV dahil mi gösterilmeli? Uygulanacak KDV oranı nedir?
+> **Mali müşavire soru (M1):** 1.499,99 TL KDV dahil mi gösterilmeli? Uygulanacak KDV oranı nedir?
 
 ## 5. Fatura
 

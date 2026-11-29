@@ -17,13 +17,13 @@ import { trackEvent, ANALYTICS_EVENTS } from '../services/analytics';
 // BİREBİR aynı olmalı.
 const SKUS = {
   user: 'user_premium',          // (kullanıcı premium KALDIRILDI — S18; ekran yalnızca restoran)
-  restaurant: 'restaurant_premium', // 1.299,90 ₺ / ay (15 gün ücretsiz deneme — S19-1)
+  restaurant: 'restaurant_premium', // 1.499,99 ₺ / ay (1 ay ücretsiz deneme)
 };
 
 // Play Store erişilemiyorsa (ürün henüz oluşturulmadı / emülatör) gösterilecek fiyat.
 const FALLBACK_PRICE = {
   user: '0 ₺',
-  restaurant: '1.299,90 ₺',
+  restaurant: '1.499,99 ₺',
 };
 
 type Feature = { icon: string; title: string; desc: string };

@@ -27,13 +27,13 @@ Abonelik formunda ve restoran kaydında verdiğiniz bilgiler: ticari unvan, yetk
 
 - **Hizmet:** Eatlas İşletme Aboneliği — Eatlas'a kayıtlı restoran hesabında rezervasyon yönetimi, doluluk paneli, indirim, kampanya bildirimi, analitik, işletme raporu ve ürün fotoğrafı araçlarının kullanımı. Ayrıntılı liste [Abonelik Koşulları](01-abonelik-kosullari.md) madde 2'dedir.
 - **Süre:** Aylık. İptal edilmedikçe her ay otomatik olarak yenilenir.
-- **Deneme süresi:** Hesap onayından itibaren 15 gün, kart bilgisi istenmeden. Deneme süresinde abone olursanız ilk ücret deneme süresinin bittiği gün çekilir.
+- **Deneme süresi:** Hesap onayından itibaren 1 ay (30 gün), kart bilgisi istenmeden. Deneme süresinde abone olursanız ilk ücret deneme süresinin bittiği gün çekilir.
 
 ## 4. Ücret
 
 | Kalem | Tutar |
 |---|---|
-| Aylık abonelik ücreti | 1.299,90 TL |
+| Aylık abonelik ücreti | 1.499,99 TL |
 | KDV | [YER TUTUCU: dahil / hariç, oran] |
 | Ek ücret (kurulum, teslimat vb.) | Yok |
 | İlk tahsilat tarihi | [Sistem doldurur: deneme bitiş tarihi ya da bugün] |

@@ -8,7 +8,7 @@
 
 Eatlas, yakınınızdaki restoranları keşfetmenizi, yorum ve puanlarla karşılaştırmanızı ve rezervasyon talebi göndermenizi sağlayan bir uygulamadır. Uygulama bireysel kullanıcılar için ücretsizdir.
 
-Restoran işletmeleri, aylık **Eatlas İşletme Aboneliği** ile rezervasyon taleplerini yönetir, doluluğunu takip eder, indirim ve kampanya duyurur, analitik ve işletme raporlarını görür. Abonelik ücreti aylık 1.299,90 TL'dir [YER TUTUCU: KDV dahil / hariç]. Ayrıntılar: [Abonelik Koşulları](01-abonelik-kosullari.md).
+Restoran işletmeleri, aylık **Eatlas İşletme Aboneliği** ile rezervasyon taleplerini yönetir, doluluğunu takip eder, indirim ve kampanya duyurur, analitik ve işletme raporlarını görür. Abonelik ücreti aylık 1.499,99 TL'dir [YER TUTUCU: KDV dahil / hariç]. Ayrıntılar: [Abonelik Koşulları](01-abonelik-kosullari.md).
 
 ## Şirket bilgileri
 

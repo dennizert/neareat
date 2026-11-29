@@ -166,7 +166,7 @@ async function approveRestaurant(adminId, id) {
     data: { status: 'APPROVED', approvedAt: new Date(), reviewedByAdminId: adminId, rejectionReason: null },
     select: PROFILE_SUMMARY,
   });
-  // S19-1: onayda 15 günlük ücretsiz trial başlat (aboneliği yoksa). Best-effort —
+  // S19-1: onayda 1 aylık (30 gün) ücretsiz trial başlat (aboneliği yoksa). Best-effort —
   // trial açılamazsa onay yine geçerlidir.
   if (profile.user?.id) startTrialForRestaurant(profile.user.id).catch(() => {});
   return profile;

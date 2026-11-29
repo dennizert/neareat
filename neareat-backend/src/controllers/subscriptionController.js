@@ -81,7 +81,7 @@ async function getSubscription(req, res, next) {
 // kullanıcının kendine `status:'trial'` abonelik yazmasına izin veriyordu → isPremiumUser
 // true olup keşif yarıçapı gibi hak edilmemiş ayrıcalıklar açılıyordu.
 // Restoran denemesi zaten admin onayında otomatik veriliyor (restaurantSubscription
-// .startTrialForRestaurant, 15 gün), yani bu uca hiçbir rolün ihtiyacı yok.
+// .startTrialForRestaurant, 30 gün), yani bu uca hiçbir rolün ihtiyacı yok.
 // Sahadaki eski APK'lar bu ucu çağırmaya devam ediyor; 404 yerine açık bir 410 dönüyoruz.
 function startTrialRemoved(_req, res) {
   res.status(410).json({
