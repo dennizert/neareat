@@ -101,6 +101,66 @@ jobs:
       - name: Run E2E journeys
         run: npm run test:e2e
 
+  # #533 — Web paneli uçtan uca: gerçek Chromium + gerçek Postgres + Express'in /panel
+  # altından servis ettiği DERLENMİŞ panel. `backend-e2e`'den ayrı tutuldu: tarayıcı ve web
+  # derlemesi ister, mevcut job'ı bu bağımlılıklara mahkûm etmemek için.
+  web-e2e:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: neareat-backend
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: neareat_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5433/neareat_test
+      DIRECT_URL: postgresql://postgres:postgres@127.0.0.1:5433/neareat_test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check web package
+        id: web
+        working-directory: .
+        run: |
+          if [ -f neareat-backend/web/package.json ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "::notice::neareat-backend/web/package.json yok — web-e2e atlandı"; fi
+      - uses: actions/setup-node@v4
+        if: steps.web.outputs.present == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            neareat-backend/package-lock.json
+            neareat-backend/web/package-lock.json
+      - name: Install dependencies
+        if: steps.web.outputs.present == 'true'
+        run: npm ci
+      # Railway ile aynı yol: backend `npm run build` → web/dist
+      - name: Build web panel
+        if: steps.web.outputs.present == 'true'
+        run: npm run build
+      - name: Install Chromium
+        if: steps.web.outputs.present == 'true'
+        run: npx playwright-core install --with-deps chromium
+      - name: Run web E2E journey
+        if: steps.web.outputs.present == 'true'
+        run: npm run test:e2e:web
+      - name: Upload failure artifacts (screenshot + trace)
+        if: failure() && steps.web.outputs.present == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-e2e-artifacts
+          path: neareat-backend/tests/e2e/web/artifacts/
+          if-no-files-found: ignore
+
   mobile-test:
     runs-on: ubuntu-latest
     defaults:

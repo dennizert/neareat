@@ -101,6 +101,39 @@ expect(pending[0].id).toBe(created.id);   // restoran, kullanıcının YAZDIĞI 
    await client.auth.verifyEmail(extractTokenFromEmail(mail));
    ```
 
+## Web paneli E2E (gerçek tarayıcı, #533)
+
+`tests/e2e/web/*.browser.js` — restoran sahibinin web panelindeki yolculuğu **gerçek bir
+Chromium**'la sürer: giriş → genel bakışta bekleyen talep → Rezervasyonlar → Onayla
+(varsayılan koltuk) → Onaylı sekmesi → çıkış. Aynı koşuda negatif adımlar (USER hesabıyla
+web girişi reddi, CSRF başlıksız onay isteği 403, çıkıştan sonra eski çerezle 401) ve mobil
+Bearer akışının etkilenmediği (`GET /api/reservations/restaurant` 200) doğrulanır.
+
+Arayüzsüz paketle aynı altyapıyı kullanır (env, dış servis sahteleri, "adında `test` olmayan
+veritabanını reddet" kilidi, TRUNCATE). Farkları:
+
+- Express'in `/panel` altından servis ettiği **derlenmiş** paneli test eder (geliştirme sunucusu
+  değil) → önce `npm run build` gerekir; `web/dist` yoksa test anlaşılır bir hatayla durur.
+- Uygulama gerçek bir portta dinler (`E2E_WEB_PORT`, varsayılan 3917) ve `PUBLIC_WEB_ORIGIN`
+  `http://localhost:<port>` olarak ayarlanır. `__Host-` önekli `Secure` çerez Chromium'da
+  `localhost` üzerinde HTTP ile de çalışır.
+- Ayrı yapılandırma (`jest.e2e-web.config.js`) ve ayrı CI job'ı (`web-e2e`); uzantı
+  `.browser.js` olduğu için `npm run test:e2e` ve `npm test` bu dosyaları koşmaz.
+- Başarısızlıkta ekran görüntüsü ve Playwright izi `tests/e2e/web/artifacts/`e yazılır; CI
+  bunları `web-e2e-artifacts` adıyla saklar. İzi açmak: `npx playwright-core show-trace <zip>`.
+
+```bash
+# Postgres (yukarıdaki Docker komutu) çalışırken:
+npm run build                                   # web/dist
+npx playwright-core install chromium            # bir kez
+export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5433/neareat_test"
+npm run test:e2e:web
+# Kurulu Chrome ile: E2E_BROWSER_CHANNEL=chrome npm run test:e2e:web
+```
+
+Bilinen: koşu sonunda Jest "did not exit one second after the test run" uyarısı verebilir;
+süreç ~1-2 sn içinde 0 koduyla kapanır (`--detectOpenHandles` açık handle göstermiyor).
+
 ## Bilinen kısıtlar
 
 - **Testler paralel çalışmaz** (`maxWorkers: 1`). Aynı veritabanını paylaşıp aralarında
