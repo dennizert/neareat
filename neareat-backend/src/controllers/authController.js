@@ -138,7 +138,7 @@ async function register(req, res, next) {
 }
 
 // Timing-safe dummy hash — user bulunamasa bile bcrypt süresi normalize edilir
-const DUMMY_HASH = '$2a$10$X/KGqsN7fZa.LFpuN8VqreONKkfOX.jZTqf4RBm7J6FS2EeL9Ge8G';
+const { DUMMY_HASH } = require('../utils/dummyHash');
 
 // E-posta/şifre ile giriş. Kullanıcı bulunamasa bile sabit bir dummy hash ile bcrypt.compare
 // çalıştırır (timing-safe): yanıt süresinden hesabın var olup olmadığı anlaşılamaz → kullanıcı

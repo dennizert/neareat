@@ -26,7 +26,7 @@ const {
 
 // authController.loginEmail ile aynı timing-safe dummy hash: kullanıcı yokken de bcrypt
 // süresi harcanır → yanıt süresinden hesabın varlığı anlaşılamaz.
-const DUMMY_HASH = '$2a$10$X/KGqsN7fZa.LFpuN8VqreONKkfOX.jZTqf4RBm7J6FS2EeL9Ge8G';
+const { DUMMY_HASH } = require('../utils/dummyHash');
 
 // Mesaj `login/email` ile birebir (web istemcisi aynı metni gösterir).
 const INVALID_CREDENTIALS = Object.freeze({ error: 'E-posta veya şifre hatalı' });
