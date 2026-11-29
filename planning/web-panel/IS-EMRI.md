@@ -331,3 +331,11 @@ Not: İş emri `docs/` (GitHub Pages) yerine `planning/web-panel/` altına taş�
 - **Faz 1 inceleme kararı (2026-11-28):** Restoran kaydında e-posta doğrulaması açılır (Resend). Doğrulanmış hesapta Google ile giriş şifreyi silmez; mevcut doğrulanmamış restoranlara web'e ilk girişte doğrulama istenir. (Kod incelemesi bulgu 2.)
 - **Faz 1 kapanış kararları (2026-11-29):** Faz 1 web'de Google girişi OLMADAN canlıya çıkar (OAuth origin + `VITE_GOOGLE_WEB_CLIENT_ID` girilince yeniden deploy ile açılır) · hesap kilidi web + mobil, 10 deneme / 15 dk · doğrulanmamış restoranlara ayrı duyuru yok · S3 CORS kuralı sonra (foto ekranı "yakında").
 - **Fiyat ve deneme (2026-11-30, kullanıcı kararı):** Restoran aboneliği **1.499,99 TL/ay**, ücretsiz deneme **1 ay (30 gün)**. Önceki 1.299,90 TL / 15 gün geçersiz; planlama ve yasal taslaklardaki eski rakamlar bu kararla değişir (iyzico ürün tutarı Faz 3'te bu değerle tanımlanır). Tanıtım sitesinden "Google Play güvencesiyle" ifadesi kaldırıldı.
+- **Faz 3 iyzico kararları (2026-11-30):** (KK-1) iyzico abonelik eklentisi **proje tamamlanınca** (canlı ödemeye geçişte, Faz 5) satın alınır; Faz 3 geliştirmesi ve testleri sandbox'ta yapılır. (KK-2) Abonelik **yalnızca kredi kartıyla**; banka kartı desteklenmez, iyzico aboneliğinde 3DS yok (kabul).
+- **Alan adı (2026-11-30):** Web paneli `https://panel.eatlastr.com` (Railway özel alan adı, `PUBLIC_WEB_ORIGIN`). eatlastr.com Vercel'deki tanıtım sitesi (`dennizert/eatlas-website`), "İşletme Girişi" bağlantısı panele gider.
+
+## Faz 2 — Faz 1'den devreden maddeler
+- Vergi levhası **PDF** kabulü + admin web'de PDF görüntüleme (Faz 1 S1 kararı).
+- `MFA_ENCRYPTION_KEY` üretimde **zorunlu** (Faz 1 V6 ertelemesi).
+- ADMIN şifre sıfırlama bağlantısı panele (`/panel/sifre-sifirla`) — admin web girişi bu fazda geliyor.
+- Admin oturumunun boşta kalma süresi (ADR: kısa, ~30 dk) — bildirim yoklaması oturumu "dokunmamalı" (Faz 1'de unread-count için yapıldı; admin yoklamaları da aynı kurala uymalı).
