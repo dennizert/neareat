@@ -17,7 +17,7 @@ const compression = require('compression');
 const rateLimit = require('express-rate-limit');
 const { compressionOptions } = require('./middleware/compressionConfig');
 const { renderAppLinkPage } = require('./utils/appLinkPage');
-const { buildAllowedOrigins } = require('./config/webOrigin');
+const { buildAllowedOrigins, getPublicWebOrigin } = require('./config/webOrigin');
 const { createPanelRouter } = require('./routes/panel');
 
 const authRoutes = require('./routes/auth');
@@ -234,6 +234,15 @@ app.get('/reset-password', (req, res) => {
     title: 'Şifreni sıfırla',
     message: 'Yeni şifreni belirlemek için Eatlas uygulamasını açıyoruz.',
   }));
+});
+
+// Panel alan adının (PUBLIC_WEB_ORIGIN, ör. https://panel.eatlastr.com) KÖKÜ panele yönlenir:
+// kullanıcı adres çubuğuna yalnızca alan adını yazar. Aynı servis API'yi de bu ve Railway
+// alan adında sunduğu için karar Host'a göre verilir; panel dışı host'larda kök eskisi gibi 404.
+app.get('/', (req, res, next) => {
+  const origin = getPublicWebOrigin();
+  if (origin && req.hostname === new URL(origin).hostname) return res.redirect(302, '/panel/');
+  return next();
 });
 
 // Web paneli (#526): Vite SPA `web/dist`'ten aynı origin'de, kendi CSP'siyle. `web/dist`
