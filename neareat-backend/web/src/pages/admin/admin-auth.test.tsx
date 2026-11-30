@@ -23,6 +23,13 @@ vi.mock('../../api/admin', async (orig) => {
     getStats: vi.fn().mockRejectedValue(new Error('x')),
     getFunnelSummary: vi.fn().mockRejectedValue(new Error('x')),
     getLogs: vi.fn().mockResolvedValue({ logs: [], total: 0, page: 1, limit: 50 }),
+    getRestaurantApplications: vi.fn().mockRejectedValue(new Error('x')),
+    getUsers: vi.fn().mockRejectedValue(new Error('x')),
+    getReports: vi.fn().mockRejectedValue(new Error('x')),
+    getRecentReviews: vi.fn().mockRejectedValue(new Error('x')),
+    getPlaceRequests: vi.fn().mockRejectedValue(new Error('x')),
+    getSubscriptions: vi.fn().mockRejectedValue(new Error('x')),
+    getLastPlayNotification: vi.fn().mockRejectedValue(new Error('x')),
   };
 });
 vi.mock('../../api/client', async (orig) => {

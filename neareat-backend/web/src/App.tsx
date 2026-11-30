@@ -34,7 +34,10 @@ import LogsPage from './pages/admin/LogsPage';
 import ApprovalsPage from './pages/admin/ApprovalsPage';
 import UsersPage from './pages/admin/UsersPage';
 import ReportsPage from './pages/admin/ReportsPage';
-import AdminPlaceholderPage, { AdminNotFoundPage } from './pages/admin/AdminPlaceholderPage';
+import { AdminNotFoundPage } from './pages/admin/AdminNotFoundPage';
+import ReviewsModerationPage from './pages/admin/ReviewsModerationPage';
+import PlaceRequestsPage from './pages/admin/PlaceRequestsPage';
+import SubscriptionsPage from './pages/admin/SubscriptionsPage';
 
 export function AppRoutes() {
   return (
@@ -54,10 +57,10 @@ export function AppRoutes() {
         <Route path="onaylar" element={<ApprovalsPage />} />
         <Route path="kullanicilar" element={<UsersPage />} />
         <Route path="sikayetler" element={<ReportsPage />} />
-        <Route path="yorumlar" element={<AdminPlaceholderPage title="Yorumlar" />} />
-        <Route path="yer-talepleri" element={<AdminPlaceholderPage title="Yer talepleri" />} />
+        <Route path="yorumlar" element={<ReviewsModerationPage />} />
+        <Route path="yer-talepleri" element={<PlaceRequestsPage />} />
         <Route path="loglar" element={<LogsPage />} />
-        <Route path="abonelikler" element={<AdminPlaceholderPage title="Abonelikler" />} />
+        <Route path="abonelikler" element={<SubscriptionsPage />} />
         <Route path="hesap-guvenligi" element={<AdminSecurityPage />} />
         <Route path="*" element={<AdminNotFoundPage />} />
       </Route>

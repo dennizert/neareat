@@ -303,6 +303,9 @@ export async function markPlaceRequestReviewed(id: string): Promise<void> {
   await api.patch(ADMIN_CONTRACT.placeRequestReview(id));
 }
 
+/** #549 sayfa boyutu belirtilmedi — VARSAYIM 20 (yalnızca "x-y / toplam" metni için). */
+export const SUBSCRIPTION_PAGE_SIZE = 20;
+
 export async function getSubscriptions(q: { status?: string; page?: number }): Promise<SubscriptionPage> {
   const params: Record<string, string | number> = { page: q.page ?? 1 };
   if (q.status) params.status = q.status;
