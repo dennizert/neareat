@@ -29,6 +29,8 @@ import AdminLoginPage from './pages/admin/AdminLoginPage';
 import AdminTotpPage from './pages/admin/AdminTotpPage';
 import AdminEnrollPage, { RecoveryCodesLostScreen } from './pages/admin/AdminEnrollPage';
 import AdminSecurityPage from './pages/admin/AdminSecurityPage';
+import MetricsPage from './pages/admin/MetricsPage';
+import LogsPage from './pages/admin/LogsPage';
 import AdminPlaceholderPage, { AdminNotFoundPage } from './pages/admin/AdminPlaceholderPage';
 
 export function AppRoutes() {
@@ -45,13 +47,13 @@ export function AppRoutes() {
       <Route path="/admin/2fa" element={<RequireAdminMfaStep step="required"><AdminTotpPage /></RequireAdminMfaStep>} />
       <Route path="/admin/2fa-kurulum" element={<RequireAdminMfaStep step="enroll" whenDone={<RecoveryCodesLostScreen />}><AdminEnrollPage /></RequireAdminMfaStep>} />
       <Route path="/admin" element={<RequireAdmin><AdminShell /></RequireAdmin>}>
-        <Route index element={<AdminPlaceholderPage title="Metrikler" />} />
+        <Route index element={<MetricsPage />} />
         <Route path="onaylar" element={<AdminPlaceholderPage title="Restoran onayları" />} />
         <Route path="kullanicilar" element={<AdminPlaceholderPage title="Kullanıcılar" />} />
         <Route path="sikayetler" element={<AdminPlaceholderPage title="Şikâyetler" />} />
         <Route path="yorumlar" element={<AdminPlaceholderPage title="Yorumlar" />} />
         <Route path="yer-talepleri" element={<AdminPlaceholderPage title="Yer talepleri" />} />
-        <Route path="loglar" element={<AdminPlaceholderPage title="Loglar" />} />
+        <Route path="loglar" element={<LogsPage />} />
         <Route path="abonelikler" element={<AdminPlaceholderPage title="Abonelikler" />} />
         <Route path="hesap-guvenligi" element={<AdminSecurityPage />} />
         <Route path="*" element={<AdminNotFoundPage />} />

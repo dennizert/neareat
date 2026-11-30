@@ -18,6 +18,11 @@ vi.mock('../../api/admin', async (orig) => {
     regenerateRecoveryCodes: vi.fn(),
     getPendingApplicationCount: vi.fn().mockResolvedValue(0),
     getPendingReportCount: vi.fn().mockResolvedValue(0),
+    // Kabuk içindeki sayfalar ağa çıkmasın.
+    getMetrics: vi.fn().mockRejectedValue(new Error('x')),
+    getStats: vi.fn().mockRejectedValue(new Error('x')),
+    getFunnelSummary: vi.fn().mockRejectedValue(new Error('x')),
+    getLogs: vi.fn().mockResolvedValue({ logs: [], total: 0, page: 1, limit: 50 }),
   };
 });
 vi.mock('../../api/client', async (orig) => {
