@@ -10,6 +10,7 @@ import { getPlaceRequests, markPlaceRequestReviewed } from '../../api/admin';
 import { getErrorMessage } from '../../api/client';
 import { useAsync } from '../../hooks/useAsync';
 import { toast } from '../../store/toastStore';
+import { useAdminCountsStore } from '../../store/adminCountsStore';
 import { formatDateShort } from '../../utils/format';
 import type { PlaceRequestStatus } from '../../types/admin';
 
@@ -30,6 +31,7 @@ export default function PlaceRequestsPage() {
   const page = pageParam(params.get('sayfa'));
   const list = useAsync(() => getPlaceRequests(tab, page), [tab, page], 'Yer talepleri yüklenemedi.');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const decrement = useAdminCountsStore((s) => s.decrement);
   const busyRef = useRef(false);
 
   function go(next: { durum?: Tab; sayfa?: number }) {
@@ -50,6 +52,7 @@ export default function PlaceRequestsPage() {
         if (tab === 'PENDING') return { ...prev, requests: prev.requests.filter((r) => r.id !== id), total: Math.max(0, prev.total - 1) };
         return { ...prev, requests: prev.requests.map((r) => (r.id === id ? { ...r, status: 'REVIEWED' } : r)) };
       });
+      decrement('pendingPlaceRequests');
       toast('Talep incelendi olarak işaretlendi.', 'success');
     } catch (err) {
       toast(getErrorMessage(err, 'İşlem yapılamadı.'), 'error');

@@ -18,8 +18,9 @@ import type { UserRole } from '../../types';
 import type { AdminUserRow } from '../../types/admin';
 
 export const SEARCH_DEBOUNCE_MS = 300;
+type RoleFilter = UserRole | 'ALL';
 const ROLES: UserRole[] = ['USER', 'RESTAURANT', 'ADMIN'];
-const isRole = (v: string | null): v is UserRole => v === 'USER' || v === 'RESTAURANT' || v === 'ADMIN';
+const isRole = (v: string | null): v is RoleFilter => v === 'ALL' || v === 'USER' || v === 'RESTAURANT' || v === 'ADMIN';
 type StatusFilter = 'all' | 'active' | 'suspended';
 
 /** `/panel/admin/kullanicilar` (#554, tasarım `admin-kullanicilar.html`). */
@@ -27,7 +28,8 @@ export default function UsersPage() {
   const me = useSessionStore((s) => s.user?.id);
   const [params, setParams] = useSearchParams();
   const q = params.get('q') ?? '';
-  const role: UserRole = isRole(params.get('rol')) ? (params.get('rol') as UserRole) : 'USER';
+  const rolParam = params.get('rol');
+  const role: RoleFilter = isRole(rolParam) ? rolParam : 'USER';
   const page = pageParam(params.get('sayfa'));
   const statusFilter = (['active', 'suspended'].includes(params.get('durum') ?? '') ? params.get('durum') : 'all') as StatusFilter;
   const [search, setSearch] = useState(q);
@@ -75,7 +77,7 @@ export default function UsersPage() {
 
   return (
     <>
-      <PageHeader title="Kullanıcılar" description={list.data ? `${nf.format(list.data.total)} hesap (${ROLE_LABELS[role].toLocaleLowerCase('tr')})` : undefined} />
+      <PageHeader title="Kullanıcılar" description={list.data ? `${nf.format(list.data.total)} hesap${role === 'ALL' ? '' : ` (${ROLE_LABELS[role].toLocaleLowerCase('tr')})`}` : undefined} />
       <div className="card section">
         <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,200px),1fr))' }}>
           <div className="field" style={{ margin: 0 }}>
@@ -88,6 +90,7 @@ export default function UsersPage() {
           <div className="field" style={{ margin: 0 }}>
             <label className="label" htmlFor="krol">Rol</label>
             <select className="select" id="krol" value={role} onChange={(e) => update({ rol: e.target.value === 'USER' ? null : e.target.value })}>
+              <option value="ALL">Tümü</option>
               {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
             </select>
           </div>

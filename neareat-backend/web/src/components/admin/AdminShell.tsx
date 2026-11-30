@@ -13,7 +13,7 @@ import { useAdminCountsStore } from '../../store/adminCountsStore';
 import { getRemainingRecoveryCodes, isLowRecovery } from '../../utils/adminMfa';
 import { initials } from '../../utils/format';
 
-type Badge = 'applications' | 'reports';
+type Badge = 'applications' | 'reports' | 'placeRequests';
 interface NavItem { to: string; label: string; icon: string; badge?: Badge }
 interface NavGroup { title: string; items: NavItem[] }
 
@@ -27,7 +27,7 @@ export const ADMIN_NAV_GROUPS: NavGroup[] = [
     { to: '/admin/kullanicilar', label: 'Kullanıcılar', icon: 'users' },
     { to: '/admin/sikayetler', label: 'Şikâyetler', icon: 'alert', badge: 'reports' },
     { to: '/admin/yorumlar', label: 'Yorumlar', icon: 'star' },
-    { to: '/admin/yer-talepleri', label: 'Yer talepleri', icon: 'pin' },
+    { to: '/admin/yer-talepleri', label: 'Yer talepleri', icon: 'pin', badge: 'placeRequests' },
   ] },
   { title: 'Sistem', items: [
     { to: '/admin/loglar', label: 'Loglar', icon: 'list' },
@@ -36,13 +36,13 @@ export const ADMIN_NAV_GROUPS: NavGroup[] = [
   ] },
 ];
 
-/** Rozet yoklaması. Yalnızca görünür sekmede ve oturumu uzatmayan uçlarla (`noTouch`). */
+/** Rozet yoklaması: tek istek (`GET /admin/badge-counts`), yalnızca görünür sekmede, oturumu uzatmaz. */
 const BADGE_POLL_MS = 60_000;
 
 export function AdminShell() {
   const user = useSessionStore((s) => s.user);
   const logout = useSessionStore((s) => s.logout);
-  const { pendingApplications, pendingReports, refresh, reset } = useAdminCountsStore();
+  const { pendingApplications, pendingReports, pendingPlaceRequests, refresh, reset } = useAdminCountsStore();
   const navigate = useNavigate();
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -85,7 +85,7 @@ export function AdminShell() {
     navigate('/admin/giris', { replace: true });
   }
 
-  const badgeValue = (b?: Badge) => (b === 'applications' ? pendingApplications : b === 'reports' ? pendingReports : null);
+  const badgeValue = (b?: Badge) => (b === 'applications' ? pendingApplications : b === 'reports' ? pendingReports : b === 'placeRequests' ? pendingPlaceRequests : null);
 
   return (
     <>

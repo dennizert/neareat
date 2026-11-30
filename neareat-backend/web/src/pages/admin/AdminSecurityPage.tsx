@@ -7,7 +7,7 @@ import { ConfirmDialog } from '../../components/Dialog';
 import { OtpInput } from '../../components/OtpInput';
 import { EnrollmentWizard } from '../../components/admin/EnrollmentWizard';
 import { RecoveryCodesPanel } from '../../components/admin/RecoveryCodesPanel';
-import { classifyMfaError, mfaErrorMessage, regenerateRecoveryCodes } from '../../api/admin';
+import { classifyMfaError, regenerateRecoveryCodes } from '../../api/admin';
 import { getErrorMessage } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
 import { useAdminCountsStore } from '../../store/adminCountsStore';
@@ -49,9 +49,9 @@ export default function AdminSecurityPage() {
       setNewCodes(r.recoveryCodes);
       setRegenCode('');
     } catch (err) {
-      const kind = classifyMfaError(err);
-      if (kind === 'sessionGone') { clear('expired'); return; }
-      setRegenError(mfaErrorMessage(kind, err));
+      const e = classifyMfaError(err);
+      if (e.kind === 'sessionGone') { clear('expired'); return; }
+      setRegenError(e.message);
       setRegenCode('');
     } finally {
       regenBusyRef.current = false;
@@ -101,7 +101,7 @@ export default function AdminSecurityPage() {
             <EnrollmentWizard
               mode="reenroll"
               account={user?.email}
-              onDone={() => { setReenrolling(false); setRemainingRecoveryCodes(null); toast('Yeni doğrulama uygulaması etkin. Diğer web oturumlarınız kapatıldı.', 'success'); }}
+              onDone={({ otherSessionsRevoked }) => { setReenrolling(false); toast(`Yeni doğrulama uygulaması etkin.${otherSessionsRevoked ? ' Diğer web oturumlarınız kapatıldı.' : ''}`, 'success'); }}
               onSessionGone={() => clear('expired')}
               onCancel={() => setReenrolling(false)}
             />

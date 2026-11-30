@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Alert } from '../Feedback';
 import { Button } from '../Button';
-import { fetchSession } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
 import {
   ADMIN_IDLE_MS, formatRemaining, getLastActivity, recordActivity, sessionDeadline, timeoutPhase, type TimeoutPhase,
@@ -16,6 +15,8 @@ const TICK_MS = 1000;
  */
 export function SessionTimeoutWarning({ idleMs = ADMIN_IDLE_MS }: { idleMs?: number }) {
   const absolute = useSessionStore((s) => s.absoluteExpiresAt);
+  const serverIdle = useSessionStore((s) => s.idleExpiresAt);
+  const refresh = useSessionStore((s) => s.refresh);
   const clear = useSessionStore((s) => s.clear);
   const [now, setNow] = useState(() => {
     // İlk çizimde etkinlik yoksa (ör. depolama kapalı) şimdiyi başlangıç say: aksi halde
@@ -30,7 +31,7 @@ export function SessionTimeoutWarning({ idleMs = ADMIN_IDLE_MS }: { idleMs?: num
     return () => window.clearInterval(t);
   }, []);
 
-  const deadline = sessionDeadline(getLastActivity(), idleMs, absolute);
+  const deadline = sessionDeadline(getLastActivity(), idleMs, absolute, serverIdle);
   const phase: TimeoutPhase = timeoutPhase(now, deadline);
   const absoluteSoon = absolute != null && deadline === absolute;
 
@@ -42,9 +43,9 @@ export function SessionTimeoutWarning({ idleMs = ADMIN_IDLE_MS }: { idleMs?: num
     if (busy) return;
     setBusy(true);
     try {
-      // `GET /auth/web/session` oturuma "dokunan" zararsız bir okuma: sunucu boşta süresini yeniler.
-      const s = await fetchSession();
-      if (!s) clear('expired');
+      // `GET /auth/web/session` oturumu uzatır (#558) ve yeni `idleExpiresAt`'i döner.
+      const ok = await refresh();
+      if (!ok) clear('expired');
       else setNow(Date.now());
     } catch {
       // Ağ hatası: uyarı kalır, kullanıcı tekrar dener.

@@ -213,7 +213,7 @@ export default function RegisterPage() {
               <label className="dropzone" htmlFor="levha" data-state={fileError ? 'error' : undefined}>
                 <Icon name="upload" />
                 <div style={{ marginTop: 'var(--space-2)', fontWeight: 600 }}>Dosya seçin</div>
-                <div className="hint">JPG, PNG veya PDF · en fazla 3,5 MB</div>
+                <div className="hint">JPG, PNG veya PDF · en fazla 5 MB</div>
                 <input ref={fileRef} className="sr-only" id="levha" type="file" accept={TAX_CERT_RULE.types.join(',')} onChange={(e) => onFile(e.target.files?.[0])} aria-describedby={fileError ? 'levha-err' : undefined} />
               </label>
             ) : (

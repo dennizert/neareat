@@ -15,6 +15,7 @@ export default function AdminEnrollPage() {
   const user = useSessionStore((s) => s.user);
   const setMfa = useSessionStore((s) => s.setMfa);
   const clear = useSessionStore((s) => s.clear);
+  const refresh = useSessionStore((s) => s.refresh);
 
   async function cancel() {
     try { await serverLogout(); } catch {}
@@ -31,6 +32,7 @@ export default function AdminEnrollPage() {
           navigate(adminPathForMfa('none', params.get('donus')), { replace: true });
         }}
         onSessionGone={() => clear('expired')}
+        onAlreadyEnabled={() => { refresh().catch(() => setMfa('required')); }}
         onCancel={cancel}
       />
     </AuthLayout>

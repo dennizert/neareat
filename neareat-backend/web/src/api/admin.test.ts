@@ -48,44 +48,70 @@ describe('giriş ve 2FA uçları (ADR-001 §3)', () => {
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
-  it('mfa: CSRF başlığıyla gider, kurtarma kodunda kalan sayı okunur, sonra CSRF yenilenir', async () => {
-    useAdapter((c) => (c.url === WEB_SESSION_CONTRACT.session ? { status: 200, data: SESSION } : { status: 200, data: { remainingRecoveryCodes: 3 } }));
+  it('mfa: kurtarma kodu → 200 recoveryCodesRemaining; TOTP → 204; ikisinde de oturum yeniden çekilir', async () => {
+    useAdapter((c) => {
+      if (c.url === WEB_SESSION_CONTRACT.session) return { status: 200, data: SESSION };
+      return JSON.parse(c.data).recoveryCode ? { status: 200, data: { recoveryCodesRemaining: 3 } } : { status: 204 };
+    });
     const r = await admin.verifyMfa({ recoveryCode: 'ABCD-1234' });
     expect(calls[0].url).toBe('/admin/login/web/mfa');
     expect(csrf(calls[0])).toBe('tok');
-    expect(r).toEqual({ usedRecoveryCode: true, remainingRecoveryCodes: 3 });
+    expect(r).toEqual({ usedRecoveryCode: true, recoveryCodesRemaining: 3 });
     expect(calls[1].url).toBe(WEB_SESSION_CONTRACT.session);
+    await expect(admin.verifyMfa({ code: '123456' })).resolves.toEqual({ usedRecoveryCode: false, recoveryCodesRemaining: null });
+    expect(calls[3].url).toBe(WEB_SESSION_CONTRACT.session);
   });
 
-  it('kayıt uçları ve URI/kod normalizasyonu', async () => {
+  it('kayıt uçları (#558 alan adları)', async () => {
+    let reenroll = false;
     useAdapter((c) => {
       if (c.url === WEB_SESSION_CONTRACT.session) return { status: 200, data: SESSION };
-      if (c.url?.endsWith('/confirm')) return { status: 200, data: { otpauthUrl: 'otpauth://totp/E?secret=AB' } };
-      if (c.url?.endsWith('/activate')) return { status: 200, data: { codes: ['a', 'b'] } };
+      if (c.url?.endsWith('/start')) return { status: 200, data: { expiresInSeconds: 600 } };
+      if (c.url?.endsWith('/confirm')) return { status: 200, data: { otpauthUri: 'otpauth://totp/E?secret=AB', manualEntryKey: 'AB' } };
+      if (c.url?.endsWith('/activate')) return { status: 200, data: reenroll ? { recoveryCodes: [], otherSessionsRevoked: true } : { recoveryCodes: ['a', 'b'] } };
+      if (c.url?.endsWith('/recovery-codes')) return { status: 200, data: { recoveryCodes: ['x'] } };
       return { status: 204 };
     });
-    await admin.startEnrollment();
+    await expect(admin.startEnrollment()).resolves.toEqual({ expiresInSeconds: 600 });
     await admin.startEnrollment('pw');
     expect(calls.map((c) => c.url).slice(0, 2)).toEqual(['/admin/login/web/mfa/enroll/start', '/admin/login/web/mfa/enroll/start']);
+    expect(JSON.parse(calls[0].data)).toEqual({});
     expect(JSON.parse(calls[1].data)).toEqual({ password: 'pw' });
-    await expect(admin.confirmEnrollment('123456')).resolves.toBe('otpauth://totp/E?secret=AB');
-    await expect(admin.activateEnrollment('654321')).resolves.toEqual({ recoveryCodes: ['a', 'b'] });
+    await expect(admin.confirmEnrollment('123456')).resolves.toEqual({ otpauthUri: 'otpauth://totp/E?secret=AB', manualEntryKey: 'AB' });
+    expect(JSON.parse(calls[2].data)).toEqual({ emailCode: '123456' });
+    await expect(admin.activateEnrollment('654321')).resolves.toEqual({ recoveryCodes: ['a', 'b'], otherSessionsRevoked: false });
+    reenroll = true;
+    await expect(admin.activateEnrollment('654321')).resolves.toEqual({ recoveryCodes: [], otherSessionsRevoked: true });
+    await expect(admin.regenerateRecoveryCodes('111111')).resolves.toEqual({ recoveryCodes: ['x'] });
+    expect(calls.at(-1)?.url).toBe('/admin/login/web/mfa/recovery-codes');
   });
 
-  it('URI yoksa açık hata', async () => {
-    useAdapter(() => ({ status: 200, data: {} }));
+  it('alternatif alan adları KABUL EDİLMEZ (sözleşme kesin)', async () => {
+    useAdapter(() => ({ status: 200, data: { otpauthUrl: 'otpauth://totp/E?secret=AB' } }));
     await expect(admin.confirmEnrollment('123456')).rejects.toThrow(/baştan/);
   });
 
-  it('classifyMfaError', () => {
-    expect(admin.classifyMfaError(axiosError(400, {}))).toBe('invalid');
-    expect(admin.classifyMfaError(axiosError(400, { code: 'EMAIL_CODE_EXPIRED' }))).toBe('expired');
-    expect(admin.classifyMfaError(axiosError(401, {}))).toBe('sessionGone');
-    expect(admin.classifyMfaError(axiosError(429, {}))).toBe('locked');
-    expect(admin.classifyMfaError(axiosError(409, {}))).toBe('conflict');
-    expect(admin.classifyMfaError(axiosError(503, {}))).toBe('unavailable');
-    expect(admin.classifyMfaError({ isAxiosError: true })).toBe('network');
-    expect(admin.mfaErrorMessage('unavailable', axiosError(503, { error: 'Kod gönderilemedi' }))).toBe('Kod gönderilemedi');
+
+  it('classifyMfaError: ayrım `code` ile (statü tek başına yetmez)', () => {
+    const k = (status: number, body: object) => admin.classifyMfaError(axiosError(status, body)).kind;
+    expect(k(400, { code: 'MFA_CODE_INVALID', attemptsRemaining: 2 })).toBe('codeInvalid');
+    expect(k(400, { code: 'EMAIL_CODE_INVALID' })).toBe('codeInvalid');
+    expect(k(400, { code: 'PASSWORD_INVALID' })).toBe('passwordInvalid');
+    expect(k(400, { code: 'MFA_ENROLL_NOT_STARTED' })).toBe('enrollNotStarted');
+    expect(k(429, { code: 'EMAIL_THROTTLED' })).toBe('throttled');
+    expect(k(429, { code: 'ACCOUNT_LOCKED' })).toBe('locked');
+    expect(k(429, {})).toBe('locked');
+    expect(k(503, { code: 'EMAIL_SEND_FAILED' })).toBe('sendFailed');
+    expect(k(503, { code: 'MFA_NOT_CONFIGURED' })).toBe('notConfigured');
+    expect(k(503, { code: 'MFA_SECRET_UNREADABLE' })).toBe('secretUnreadable');
+    expect(k(409, { code: 'MFA_ALREADY_ENABLED' })).toBe('alreadyEnabled');
+    expect(k(409, { code: 'MFA_ENROLL_REQUIRED' })).toBe('enrollRequired');
+    expect(k(401, { code: 'WEB_SESSION_INVALID' })).toBe('sessionGone');
+    expect(k(401, {})).toBe('sessionGone');
+    expect(k(403, { code: 'MFA_REQUIRED' })).toBe('mfaRequired');
+    expect(admin.classifyMfaError({ isAxiosError: true }).kind).toBe('network');
+    const e = admin.classifyMfaError(axiosError(400, { error: 'Doğrulama kodu hatalı.', code: 'MFA_CODE_INVALID', attemptsRemaining: 2 }));
+    expect(e).toEqual({ kind: 'codeInvalid', message: 'Doğrulama kodu hatalı. Kalan deneme hakkı: 2.', attemptsRemaining: 2 });
   });
 });
 
@@ -98,13 +124,12 @@ describe('istemci kancaları', () => {
     expect(onMfaRequired).toHaveBeenCalledTimes(1);
   });
 
-  it('yoklama (noTouch) etkinlik saymaz; normal istek sayar', async () => {
-    useAdapter(() => ({ status: 200, data: { total: 4 } }));
-    await expect(admin.getPendingApplicationCount()).resolves.toBe(4);
-    await expect(admin.getPendingReportCount()).resolves.toBe(4);
+  it('rozet yoklaması tek istek (badge-counts, noTouch) etkinlik saymaz; normal istek sayar', async () => {
+    useAdapter(() => ({ status: 200, data: { pendingRestaurants: 4, pendingReports: 1, pendingPlaceRequests: 2 } }));
+    await expect(admin.getBadgeCounts()).resolves.toEqual({ pendingRestaurants: 4, pendingReports: 1, pendingPlaceRequests: 2 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe('/admin/badge-counts');
     expect(calls[0].noTouch).toBe(true);
-    expect(calls[0].params).toMatchObject({ status: 'PENDING', limit: 1 });
-    expect(calls[1].url).toBe('/admin/reports');
     expect(getLastActivity()).toBe(0);
     await admin.getStats();
     expect(getLastActivity()).toBeGreaterThan(0);
@@ -143,13 +168,17 @@ describe('yönetim uçları', () => {
     const url = admin.taxCertificateFileUrl('abc');
     expect(url).toBe('/api/admin/restaurants/abc/certificate/file');
     expect(url).not.toMatch(/^data:/);
+    expect(admin.taxCertificateFileUrl('abc', true)).toBe('/api/admin/restaurants/abc/certificate/file?download=1');
   });
 
-  it('abonelik satırı normalizasyonu (alan adı farklarına dayanıklı)', async () => {
-    useAdapter(() => ({ status: 200, data: { items: [{ id: 's', restaurant: { businessName: 'Kebapçı' }, user: { email: 'a@b.co' }, provider: 'GOOGLE_PLAY', status: 'active', expiresAt: '2026-12-01' }], total: 1, page: 1 } }));
+  it('abonelik listesi #558 sözleşmesi; kullanıcılarda role=ALL', async () => {
+    const row = { id: 's', restaurantId: 'r', restaurantName: 'Kebapçı', ownerEmail: 'a@b.co', provider: 'GOOGLE_PLAY', status: 'active', startedAt: '2026-11-01', expiresAt: '2026-12-01' };
+    useAdapter(() => ({ status: 200, data: { items: [row], total: 1, page: 1 } }));
     const r = await admin.getSubscriptions({ status: 'active' });
-    expect(r.items[0]).toEqual({ id: 's', restaurantName: 'Kebapçı', ownerEmail: 'a@b.co', provider: 'GOOGLE_PLAY', status: 'active', expiresAt: '2026-12-01' });
+    expect(r).toEqual({ items: [row], total: 1, page: 1 });
     expect(calls[0].params).toEqual({ page: 1, status: 'active' });
+    await admin.getUsers({ role: 'ALL' });
+    expect(calls[1].params).toMatchObject({ role: 'ALL' });
   });
 });
 

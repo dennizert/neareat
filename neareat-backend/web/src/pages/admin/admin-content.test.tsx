@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { axiosError, renderRoute } from '../../test/render';
 import { signInAdmin } from '../../test/admin';
 import { useToastStore } from '../../store/toastStore';
+import { useAdminCountsStore } from '../../store/adminCountsStore';
 import type { AdminReview, PlaceRequestRow } from '../../types/admin';
 
 vi.mock('../../api/admin', async (orig) => {
@@ -31,6 +32,7 @@ const req = (p: Partial<PlaceRequestRow> = {}): PlaceRequestRow => ({
 beforeEach(() => {
   vi.clearAllMocks();
   useToastStore.setState({ items: [] });
+  useAdminCountsStore.setState({ pendingApplications: 0, pendingReports: 0, pendingPlaceRequests: 2 });
   signInAdmin('none');
 });
 
@@ -81,6 +83,7 @@ describe('Yer talepleri', () => {
     fireEvent.click(screen.getByRole('button', { name: 'İncelendi' }));
     expect(await screen.findByText('Bekleyen talep yok')).toBeInTheDocument();
     expect(admin.markPlaceRequestReviewed).toHaveBeenCalledWith('pr1');
+    expect(useAdminCountsStore.getState().pendingPlaceRequests).toBe(1);
     fireEvent.click(screen.getByRole('tab', { name: 'Tümü' }));
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('durum=ALL'));
     await waitFor(() => expect(admin.getPlaceRequests).toHaveBeenLastCalledWith('ALL', 1));
@@ -99,8 +102,8 @@ describe('Yer talepleri', () => {
 describe('Abonelikler', () => {
   it('Türkçe durum/sağlayıcı, tr-TR tarih, Play teşhis satırı', async () => {
     vi.mocked(admin.getSubscriptions).mockResolvedValue({ total: 2, page: 1, items: [
-      { id: 's1', restaurantName: 'Kebapçı', ownerEmail: 'a@b.co', provider: 'GOOGLE_PLAY', status: 'cancelled', expiresAt: '2026-12-15T00:00:00Z' },
-      { id: 's2', restaurantName: 'Moda Kahve', ownerEmail: 'm@b.co', provider: 'INTERNAL', status: 'trial', expiresAt: '2026-12-01T00:00:00Z' },
+      { id: 's1', restaurantId: 'r1', startedAt: '2026-11-15T00:00:00Z', restaurantName: 'Kebapçı', ownerEmail: 'a@b.co', provider: 'GOOGLE_PLAY', status: 'cancelled', expiresAt: '2026-12-15T00:00:00Z' },
+      { id: 's2', restaurantId: 'r2', startedAt: null, restaurantName: 'Moda Kahve', ownerEmail: 'm@b.co', provider: 'INTERNAL', status: 'trial', expiresAt: '2026-12-01T00:00:00Z' },
     ] });
     vi.mocked(admin.getLastPlayNotification).mockResolvedValue({ at: '2026-11-29T08:00:00Z', type: 'subscription:2', packageName: 'com.eatlas.mobile', count: 7 });
     const { container } = renderRoute(<SubscriptionsPage />, { path: '/admin/abonelikler', initial: '/admin/abonelikler' });
@@ -109,6 +112,7 @@ describe('Abonelikler', () => {
     expect(screen.getByText('Google Play')).toBeInTheDocument();
     expect(screen.getByText('İç / deneme')).toBeInTheDocument();
     expect(screen.getByText('15 Ara 2026')).toBeInTheDocument();
+    expect(screen.getByText('15 Kas 2026')).toBeInTheDocument();
     expect(await screen.findByText('subscription:2')).toBeInTheDocument();
     expect(container.textContent?.toLowerCase()).not.toContain('premium');
   });
@@ -125,7 +129,7 @@ describe('Abonelikler', () => {
   });
 
   it('Play teşhis hatası sayfanın geri kalanını bozmaz', async () => {
-    vi.mocked(admin.getSubscriptions).mockResolvedValue({ total: 1, page: 1, items: [{ id: 's', restaurantName: 'Kebapçı', ownerEmail: null, provider: null, status: 'active', expiresAt: null }] });
+    vi.mocked(admin.getSubscriptions).mockResolvedValue({ total: 1, page: 1, items: [{ id: 's', restaurantId: 'r', startedAt: null, restaurantName: 'Kebapçı', ownerEmail: null, provider: null, status: 'active', expiresAt: null }] });
     vi.mocked(admin.getLastPlayNotification).mockRejectedValue(axiosError(500, { error: 'Sunucu hatası' }));
     renderRoute(<SubscriptionsPage />, { path: '/admin/abonelikler', initial: '/admin/abonelikler' });
     expect(await screen.findByText('Kebapçı')).toBeInTheDocument();

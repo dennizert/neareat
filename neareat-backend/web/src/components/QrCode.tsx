@@ -42,18 +42,8 @@ export function QrCode({ value, label, size = 200 }: { value: string; label: str
   );
 }
 
-/** otpauth URI'sinden elle girilecek anahtar: `secret` parametresi, 4'lü gruplar. */
-export function manualKeyFromUri(uri: string): string | null {
-  try {
-    const u = new URL(uri);
-    const secret = u.searchParams.get('secret');
-    return secret ? secret.replace(/\s+/g, '').toUpperCase() : null;
-  } catch {
-    const m = /[?&]secret=([^&]+)/i.exec(uri);
-    return m ? decodeURIComponent(m[1]).replace(/\s+/g, '').toUpperCase() : null;
-  }
-}
-
+/** Elle girilecek anahtar (`manualEntryKey`) 4'lü gruplar halinde. */
 export function groupKey(key: string, size = 4): string {
-  return key.match(new RegExp(`.{1,${size}}`, 'g'))?.join(' ') ?? key;
+  const k = key.replace(/\s+/g, '').toUpperCase();
+  return k.match(new RegExp(`.{1,${size}}`, 'g'))?.join(' ') ?? k;
 }

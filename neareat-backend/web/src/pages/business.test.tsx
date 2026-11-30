@@ -97,8 +97,8 @@ describe('Restoran başvurusu', () => {
     const input = document.getElementById('levha') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [file('levha.exe', 'application/x-msdownload', 1000)] } });
     expect(await screen.findByText('Bu dosya türü desteklenmiyor. JPG, PNG veya PDF yükleyin.')).toBeInTheDocument();
-    fireEvent.change(input, { target: { files: [file('levha.png', 'image/png', 4 * 1024 * 1024)] } });
-    expect(await screen.findByText('Dosya en fazla 3,5 MB olabilir.')).toBeInTheDocument();
+    fireEvent.change(input, { target: { files: [file('levha.png', 'image/png', 6 * 1024 * 1024)] } });
+    expect(await screen.findByText('Dosya en fazla 5 MB olabilir.')).toBeInTheDocument();
   });
 
   it('levha: PDF kabul edilir; dosya adı + boyut ve belge simgesi (önizleme yok)', async () => {

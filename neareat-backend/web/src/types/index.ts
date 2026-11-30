@@ -32,12 +32,11 @@ export interface WebSessionPayload {
   /** Backend eklerse kullanılır; yoksa `GET /restaurant-account/me` ile tamamlanır. */
   restaurantProfile?: RestaurantSummary | null;
   /**
-   * Faz 2 (varsayım — #547 sözleşmesinde yok): backend oturumun mutlak bitişini (8 sa) verirse
-   * süre uyarısı onu da hesaba katar. Yoksa yalnızca boşta kalma süresi (30 dk) izlenir.
+   * Faz 2 (#558): yalnızca admin oturumunda. `idleExpiresAt` en çok 1 dk eski olabilir
+   * (`lastSeenAt` yazma aralığı); `GET /auth/web/session` oturumu uzatır.
    */
+  idleExpiresAt?: string | null;
   absoluteExpiresAt?: string | null;
-  /** Varsayım: verilirse boşta kalma süresi (dk) bundan okunur; yoksa 30. */
-  idleTimeoutMinutes?: number | null;
 }
 
 export interface OpeningHoursDay { open: string; close: string; closed: boolean }

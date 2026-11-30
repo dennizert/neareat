@@ -34,11 +34,13 @@ export function resetActivity(): void {
 export type TimeoutPhase = 'active' | 'warning' | 'expired';
 
 /**
- * Saf karar. `absoluteDeadline` (sunucu verdiyse) boşta kalma bitişinden önce gelirse o
- * kullanılır: 8 saat dolarken "uzat" düğmesi işe yaramaz, yine de uyarı gösterilir.
+ * Saf karar. Boşta bitiş = sunucunun `idleExpiresAt`'i (oturum yanıtından, ≤1 dk eski olabilir)
+ * ile istemcinin "son etkinlik + 30 dk" tahmininin GEÇ olanı — oturum sorgusundan sonraki her
+ * istek sunucuda da süreyi uzatır. `absoluteDeadline` (8 sa) önce gelirse o kullanılır:
+ * o noktada "uzat" işe yaramaz, yine de uyarı gösterilir.
  */
-export function sessionDeadline(last: number, idleMs = ADMIN_IDLE_MS, absoluteDeadline: number | null = null): number {
-  const idle = last + idleMs;
+export function sessionDeadline(last: number, idleMs = ADMIN_IDLE_MS, absoluteDeadline: number | null = null, serverIdleDeadline: number | null = null): number {
+  const idle = Math.max(last + idleMs, serverIdleDeadline ?? 0);
   return absoluteDeadline != null && absoluteDeadline < idle ? absoluteDeadline : idle;
 }
 

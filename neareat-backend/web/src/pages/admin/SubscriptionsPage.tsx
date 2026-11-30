@@ -73,6 +73,7 @@ export default function SubscriptionsPage() {
               { key: 'name', header: 'Restoran', render: (r) => <><span className="cell-title">{r.restaurantName ?? '—'}</span><div className="subtle wrap-anywhere">{r.ownerEmail ?? '—'}</div></> },
               { key: 'provider', header: 'Sağlayıcı', render: (r) => providerLabel(r.provider) },
               { key: 'status', header: 'Durum', render: (r) => { const s = subscriptionStatus(r.status); return <StatusBadge tone={s.tone}>{s.label}</StatusBadge>; } },
+              { key: 'start', header: 'Başlangıç', className: 'num', render: (r) => (r.startedAt ? formatDateShort(r.startedAt) : '—') },
               { key: 'exp', header: 'Bitiş', className: 'num', render: (r) => (r.expiresAt ? formatDateShort(r.expiresAt) : '—') },
             ]} />
           </div>

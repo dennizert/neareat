@@ -3,45 +3,52 @@ import { Alert } from '../Feedback';
 import { Button } from '../Button';
 import { Field, PasswordInput } from '../Field';
 import { OtpInput } from '../OtpInput';
-import { QrCode, groupKey, manualKeyFromUri } from '../QrCode';
+import { QrCode, groupKey } from '../QrCode';
 import { RecoveryCodesPanel } from './RecoveryCodesPanel';
-import {
-  activateEnrollment, classifyMfaError, confirmEnrollment, mfaErrorMessage, startEnrollment, type MfaErrorKind,
-} from '../../api/admin';
+import { activateEnrollment, classifyMfaError, confirmEnrollment, startEnrollment, type MfaErrorKind } from '../../api/admin';
 import { clearCodesPending, copyText, markCodesPending } from '../../utils/adminMfa';
 import { toast } from '../../store/toastStore';
+import type { MfaEnrollment } from '../../types/admin';
 
-type Step = 'start' | 'email' | 'qr' | 'codes';
-const STEP_LABELS: Record<Exclude<Step, 'codes'>, string> = { start: 'E-posta kodu', email: 'E-posta kodu', qr: 'Doğrulama uygulaması' };
+type Step = 'start' | 'email' | 'qr' | 'done';
+const STEPS: { key: 'email' | 'qr'; label: string }[] = [
+  { key: 'email', label: 'E-posta kodu' },
+  { key: 'qr', label: 'Doğrulama uygulaması' },
+];
 
 export interface EnrollmentWizardProps {
   /** `initial`: ilk giriş (şifre zaten girildi). `reenroll`: oturum içi yeniden kurulum (şifre ister). */
   mode: 'initial' | 'reenroll';
   account: string | null | undefined;
-  /** Kodlar kaydedildi onayı verildi. */
-  onDone: () => void;
+  /** İlk kayıtta kodlar kaydedildi onayı; yeniden kurulumda "Tamam". */
+  onDone: (result: { otherSessionsRevoked: boolean }) => void;
   /** Oturum silindi / süresi doldu (401). */
   onSessionGone: () => void;
+  /** 409 MFA_ALREADY_ENABLED: başka sekmede kurulum tamamlanmış. */
+  onAlreadyEnabled?: () => void;
   onCancel?: () => void;
 }
 
 /**
- * 2FA kaydı (FAZ2-ANALIZ §3-A, §3-C): e-posta kodu → QR (yerel çizim) + elle anahtar →
- * ilk TOTP → kurtarma kodları. otpauth URI'si ve kodlar yalnızca bu bileşenin belleğinde.
+ * 2FA kaydı (FAZ2-ANALIZ §3-A, §3-C; sözleşme PR #558): e-posta kodu (10 dk) → QR (yerel çizim)
+ * + `manualEntryKey` → ilk TOTP → ilk kayıtta 10 kurtarma kodu. Yeniden kurulumda kod dönmez
+ * (mevcut kodlar geçerli kalır) ve diğer web oturumları kapanır. Sır yalnızca bellekte.
  */
-export function EnrollmentWizard({ mode, account, onDone, onSessionGone, onCancel }: EnrollmentWizardProps) {
+export function EnrollmentWizard({ mode, account, onDone, onSessionGone, onAlreadyEnabled, onCancel }: EnrollmentWizardProps) {
   const [step, setStep] = useState<Step>('start');
   const [password, setPassword] = useState('');
   const [emailCode, setEmailCode] = useState('');
   const [totp, setTotp] = useState('');
-  const [uri, setUri] = useState<string | null>(null);
+  const [enrollment, setEnrollment] = useState<MfaEnrollment | null>(null);
   const [codes, setCodes] = useState<string[]>([]);
+  const [revoked, setRevoked] = useState(false);
+  const [expiresMin, setExpiresMin] = useState(10);
   const [error, setError] = useState<{ kind: MfaErrorKind | 'field'; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
 
   // Bileşen kapanınca sır bellekte kalmasın.
-  useEffect(() => () => { setUri(null); setCodes([]); }, []);
+  useEffect(() => () => { setEnrollment(null); setCodes([]); }, []);
 
   async function run(fn: () => Promise<void>) {
     if (busyRef.current) return;
@@ -51,9 +58,11 @@ export function EnrollmentWizard({ mode, account, onDone, onSessionGone, onCance
     try {
       await fn();
     } catch (err) {
-      const kind = classifyMfaError(err);
-      if (kind === 'sessionGone') { onSessionGone(); return; }
-      setError({ kind, message: kind === 'invalid' && step === 'start' && mode === 'reenroll' ? 'Şifre hatalı.' : mfaErrorMessage(kind, err) });
+      const e = classifyMfaError(err);
+      if (e.kind === 'sessionGone') { onSessionGone(); return; }
+      if (e.kind === 'alreadyEnabled' && mode === 'initial' && onAlreadyEnabled) { onAlreadyEnabled(); return; }
+      if (e.kind === 'enrollNotStarted') { setStep('start'); setEnrollment(null); }
+      setError({ kind: e.kind, message: e.message });
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -67,7 +76,8 @@ export function EnrollmentWizard({ mode, account, onDone, onSessionGone, onCance
       return;
     }
     run(async () => {
-      await startEnrollment(mode === 'reenroll' ? password : undefined);
+      const r = await startEnrollment(mode === 'reenroll' ? password : undefined);
+      setExpiresMin(Math.max(1, Math.round(r.expiresInSeconds / 60)));
       setPassword('');
       setEmailCode('');
       setStep('email');
@@ -79,10 +89,10 @@ export function EnrollmentWizard({ mode, account, onDone, onSessionGone, onCance
     if (c.length !== 6) { setError({ kind: 'field', message: '6 haneli kodu girin.' }); return; }
     run(async () => {
       try {
-        setUri(await confirmEnrollment(c));
+        setEnrollment(await confirmEnrollment(c));
         setStep('qr');
       } catch (err) {
-        if (classifyMfaError(err) === 'expired') setEmailCode('');
+        setEmailCode('');
         throw err;
       }
     });
@@ -92,11 +102,13 @@ export function EnrollmentWizard({ mode, account, onDone, onSessionGone, onCance
     if (c.length !== 6) { setError({ kind: 'field', message: '6 haneli kodu girin.' }); return; }
     run(async () => {
       try {
-        markCodesPending(); // yanıt gelir gelmez sayfa yenilenirse "kodlar bir daha gösterilmez" ekranı
+        // Yanıt gelir gelmez sayfa yenilenirse "kodlar bir daha gösterilmez" ekranı çıksın.
+        if (mode === 'initial') markCodesPending();
         const r = await activateEnrollment(c);
-        setUri(null); // sır artık gerekmiyor
+        setEnrollment(null); // sır artık gerekmiyor
         setCodes(r.recoveryCodes);
-        setStep('codes');
+        setRevoked(r.otherSessionsRevoked);
+        setStep('done');
       } catch (err) {
         clearCodesPending();
         setTotp('');
@@ -108,38 +120,41 @@ export function EnrollmentWizard({ mode, account, onDone, onSessionGone, onCance
   function finish() {
     clearCodesPending();
     setCodes([]);
-    onDone();
+    onDone({ otherSessionsRevoked: revoked });
   }
 
-  const key = uri ? manualKeyFromUri(uri) : null;
-
-  if (step === 'codes') {
+  if (step === 'done') {
     return (
       <div className="stack">
-        <Alert tone="success" title="İki adımlı doğrulama etkin." />
-        {codes.length ? (
-          <RecoveryCodesPanel codes={codes} account={account} onContinue={finish} continueLabel={mode === 'initial' ? 'Panele geç' : 'Tamam'} />
+        <Alert tone="success" title={mode === 'initial' ? 'İki adımlı doğrulama etkin.' : 'Yeni doğrulama uygulaması etkin.'}>
+          {mode === 'reenroll' && (
+            <>Eski uygulamadaki kodlar artık geçersiz. Kurtarma kodlarınız değişmedi.{revoked ? ' Diğer bütün web oturumlarınız kapatıldı.' : ''}</>
+          )}
+        </Alert>
+        {mode === 'initial' && codes.length > 0 ? (
+          <RecoveryCodesPanel codes={codes} account={account} onContinue={finish} continueLabel="Panele geç" />
         ) : (
           <>
-            <Alert tone="warning" title="Kurtarma kodları alınamadı.">Hesap güvenliği sayfasından yeni kurtarma kodu üretin.</Alert>
-            <Button variant="primary" block onClick={finish}>Devam et</Button>
+            {mode === 'initial' && <Alert tone="warning" title="Kurtarma kodları alınamadı.">Hesap güvenliği sayfasından yeni kurtarma kodu üretin.</Alert>}
+            <Button variant="primary" block onClick={finish}>{mode === 'initial' ? 'Devam et' : 'Tamam'}</Button>
           </>
         )}
       </div>
     );
   }
 
+  const order = step === 'qr' ? 1 : 0;
+  const key = enrollment?.manualEntryKey ?? null;
+  const passwordError = error && (error.kind === 'passwordInvalid' || (error.kind === 'field' && step === 'start')) ? error.message : undefined;
+
   return (
     <div className="stack">
       <ol className="stepper" aria-label="Kurulum adımları">
-        {(['email', 'qr'] as const).map((s, i) => {
-          const order = { start: 0, email: 0, qr: 1 }[step];
-          return (
-            <li key={s} data-done={i < order ? 'true' : undefined} aria-current={i === order ? 'step' : undefined}>
-              <span className="stepper-label">{STEP_LABELS[s]}</span>
-            </li>
-          );
-        })}
+        {STEPS.map((s, i) => (
+          <li key={s.key} data-done={i < order ? 'true' : undefined} aria-current={i === order ? 'step' : undefined}>
+            <span className="stepper-label">{s.label}</span>
+          </li>
+        ))}
       </ol>
 
       {step === 'start' && (
@@ -149,30 +164,30 @@ export function EnrollmentWizard({ mode, account, onDone, onSessionGone, onCance
           ) : (
             <>
               <p className="muted">Yeni telefonunuzu bağlamak için şifrenizi girin; ardından e-postanıza bir kod göndereceğiz. Yeni kurulum etkinleşince eski doğrulama uygulaması ve diğer bütün web oturumlarınız geçersiz olur.</p>
-              <Field id="reenroll-pw" label="Şifre" error={error?.kind === 'field' || error?.kind === 'invalid' ? error.message : undefined}>
+              <Field id="reenroll-pw" label="Şifre" error={passwordError}>
                 <PasswordInput autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
               </Field>
             </>
           )}
-          {error && error.kind !== 'field' && !(mode === 'reenroll' && error.kind === 'invalid') && <Alert tone="danger">{error.message}</Alert>}
-          <Button type="submit" variant="primary" block loading={busy}>Kodu gönder</Button>
+          {error && !passwordError && <Alert tone="danger">{error.message}</Alert>}
+          <Button type="submit" variant="primary" block loading={busy} disabled={error?.kind === 'throttled' || error?.kind === 'locked'}>Kodu gönder</Button>
           {onCancel && <Button variant="ghost" block onClick={onCancel}>Vazgeç</Button>}
         </form>
       )}
 
       {step === 'email' && (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); confirm(); }} noValidate>
-          <p className="muted">E-postanıza gelen 6 haneli kodu girin.</p>
+          <p className="muted">E-postanıza gelen 6 haneli kodu girin ({expiresMin} dakika geçerli).</p>
           <OtpInput label="E-posta kodu" value={emailCode} onChange={setEmailCode} onComplete={confirm} error={error?.message} disabled={busy} autoFocus />
           <Button type="submit" variant="primary" block loading={busy}>Doğrula</Button>
           <Button variant="ghost" block disabled={busy} onClick={() => { setStep('start'); setError(null); }}>Yeni kod iste</Button>
         </form>
       )}
 
-      {step === 'qr' && uri && (
+      {step === 'qr' && enrollment && (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); activate(); }} noValidate>
           <p className="muted">Doğrulama uygulamanızla (Google Authenticator, Microsoft Authenticator, 1Password vb.) QR kodu tarayın.</p>
-          <div className="qr-box"><QrCode value={uri} label="İki adımlı doğrulama QR kodu" /></div>
+          <div className="qr-box"><QrCode value={enrollment.otpauthUri} label="İki adımlı doğrulama QR kodu" /></div>
           {key && (
             <div className="stack-sm">
               <div className="label">QR okutamıyorsanız bu anahtarı elle girin</div>
@@ -185,11 +200,6 @@ export function EnrollmentWizard({ mode, account, onDone, onSessionGone, onCance
           <OtpInput label="Uygulamadaki 6 haneli kod" value={totp} onChange={setTotp} onComplete={activate} error={error?.message} hint="Kod kabul edilmiyorsa telefonunuzun saatinin otomatik ayarlı olduğundan emin olun." disabled={busy} />
           <Button type="submit" variant="primary" block loading={busy}>Etkinleştir</Button>
         </form>
-      )}
-      {step === 'qr' && !uri && (
-        <Alert tone="danger" title="Kurulum bilgisi kayboldu." action={<Button size="sm" onClick={() => setStep('start')}>Baştan başla</Button>}>
-          Güvenlik gereği doğrulama anahtarı yalnızca bir kez verilir.
-        </Alert>
       )}
     </div>
   );

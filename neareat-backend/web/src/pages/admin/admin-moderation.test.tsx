@@ -90,6 +90,14 @@ describe('Kullanıcılar', () => {
     await waitFor(() => expect(useToastStore.getState().items[0]?.message).toBe('Son etkin admin askıya alınamaz.'));
   });
 
+  it('rol "Tümü" → role=ALL ve URL’de', async () => {
+    renderRoute(<UsersPage />, { path: '/admin/kullanicilar', initial: '/admin/kullanicilar' });
+    await screen.findByText('Zeynep Arslan');
+    fireEvent.change(screen.getByLabelText('Rol'), { target: { value: 'ALL' } });
+    await waitFor(() => expect(admin.getUsers).toHaveBeenLastCalledWith({ search: undefined, role: 'ALL', page: 1 }));
+    expect(screen.getByTestId('location')).toHaveTextContent('rol=ALL');
+  });
+
   it('etkinleştirme', async () => {
     vi.mocked(admin.unsuspendUser).mockResolvedValue({ id: 'u2', isSuspended: false });
     renderRoute(<UsersPage />, { path: '/admin/kullanicilar', initial: '/admin/kullanicilar' });

@@ -5,7 +5,7 @@ import { Alert } from '../../components/Feedback';
 import { Button } from '../../components/Button';
 import { Field } from '../../components/Field';
 import { OtpInput } from '../../components/OtpInput';
-import { classifyMfaError, mfaErrorMessage, verifyMfa, type MfaErrorKind } from '../../api/admin';
+import { classifyMfaError, verifyMfa, type MfaErrorKind } from '../../api/admin';
 import { logout as serverLogout } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
 import { adminPathForMfa } from '../../routes/adminGuards';
@@ -22,7 +22,7 @@ export default function AdminTotpPage() {
   const [mode, setMode] = useState<'totp' | 'recovery'>('totp');
   const [code, setCode] = useState('');
   const [recovery, setRecovery] = useState('');
-  const [error, setError] = useState<{ kind: MfaErrorKind; message: string } | null>(null);
+  const [error, setError] = useState<{ kind: MfaErrorKind | 'field'; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const recoveryRef = useRef<HTMLInputElement>(null);
@@ -39,17 +39,22 @@ export default function AdminTotpPage() {
     setError(null);
     try {
       const result = await verifyMfa(input);
-      setRemainingRecoveryCodes(result.usedRecoveryCode ? result.remainingRecoveryCodes : null);
+      setRemainingRecoveryCodes(result.usedRecoveryCode ? result.recoveryCodesRemaining : null);
       setMfa('none');
       navigate(adminPathForMfa('none', params.get('donus')), { replace: true });
     } catch (err) {
-      const kind = classifyMfaError(err);
-      if (kind === 'sessionGone') {
+      const e = classifyMfaError(err);
+      if (e.kind === 'sessionGone') {
         // 5 hatalı deneme → sunucu oturumu sildi; baştan şifre (§3-B.3).
         clear('mfaReset');
         return;
       }
-      setError({ kind, message: mfaErrorMessage(kind, err) });
+      if (e.kind === 'enrollRequired') {
+        // 409 MFA_ENROLL_REQUIRED: 2FA kaydı yok/silinmiş (ör. `admin:mfa-reset`) → kurulum.
+        setMfa('enroll');
+        return;
+      }
+      setError({ kind: e.kind, message: e.message });
       setCode('');
     } finally {
       busyRef.current = false;
@@ -61,7 +66,7 @@ export default function AdminTotpPage() {
     e.preventDefault();
     const v = recovery.trim();
     if (!v) {
-      setError({ kind: 'invalid', message: 'Kurtarma kodunu girin.' });
+      setError({ kind: 'field', message: 'Kurtarma kodunu girin.' });
       return;
     }
     submit({ recoveryCode: v });
@@ -76,7 +81,7 @@ export default function AdminTotpPage() {
     <AuthLayout title="İki adımlı doğrulama" subtitle="Yönetici paneline girmek için kimliğinizi doğrulayın.">
       <div className="stack">
         {mode === 'totp' ? (
-          <form className="stack" onSubmit={(e) => { e.preventDefault(); if (code.length === 6) submit({ code }); else setError({ kind: 'invalid', message: '6 haneli kodu girin.' }); }} noValidate>
+          <form className="stack" onSubmit={(e) => { e.preventDefault(); if (code.length === 6) submit({ code }); else setError({ kind: 'field', message: '6 haneli kodu girin.' }); }} noValidate>
             <Alert icon="shield" title="Doğrulama uygulamanızdaki 6 haneli kodu girin." />
             <OtpInput
               ref={otpRef}
@@ -85,7 +90,7 @@ export default function AdminTotpPage() {
               onChange={setCode}
               onComplete={(c) => submit({ code: c })}
               error={error?.message}
-              hint={error?.kind === 'invalid' ? CLOCK_HINT : undefined}
+              hint={error?.kind === 'codeInvalid' && !/saat/i.test(error.message) ? CLOCK_HINT : undefined}
               disabled={busy || error?.kind === 'locked'}
             />
             <Button type="submit" variant="primary" block loading={busy} disabled={error?.kind === 'locked'}>Doğrula</Button>

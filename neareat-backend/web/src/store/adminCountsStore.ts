@@ -1,33 +1,38 @@
-/** Admin yan menü rozetleri: bekleyen başvuru (#553) ve bekleyen şikâyet (#554) sayısı. */
+/** Admin yan menü rozetleri: bekleyen başvuru, şikâyet ve yer talebi (`GET /admin/badge-counts`). */
 import { create } from 'zustand';
-import { getPendingApplicationCount, getPendingReportCount } from '../api/admin';
+import { getBadgeCounts } from '../api/admin';
+
+type CountKey = 'pendingApplications' | 'pendingReports' | 'pendingPlaceRequests';
 
 interface AdminCountsState {
   pendingApplications: number | null;
   pendingReports: number | null;
-  /** Yoklama: oturumu uzatmayan istekle (`noTouch`). */
+  pendingPlaceRequests: number | null;
+  /** Yoklama: tek istek, oturumu uzatmaz (`noTouch`, sunucuda NO_TOUCH). */
   refresh: () => Promise<void>;
   setPendingApplications: (n: number) => void;
   setPendingReports: (n: number) => void;
-  decrement: (key: 'pendingApplications' | 'pendingReports') => void;
+  setPendingPlaceRequests: (n: number) => void;
+  decrement: (key: CountKey) => void;
   reset: () => void;
 }
 
 export const useAdminCountsStore = create<AdminCountsState>((set, get) => ({
   pendingApplications: null,
   pendingReports: null,
+  pendingPlaceRequests: null,
   async refresh() {
-    const [a, r] = await Promise.allSettled([getPendingApplicationCount(), getPendingReportCount()]);
-    set({
-      pendingApplications: a.status === 'fulfilled' ? a.value : get().pendingApplications,
-      pendingReports: r.status === 'fulfilled' ? r.value : get().pendingReports,
-    });
+    try {
+      const c = await getBadgeCounts();
+      set({ pendingApplications: c.pendingRestaurants, pendingReports: c.pendingReports, pendingPlaceRequests: c.pendingPlaceRequests });
+    } catch {}
   },
   setPendingApplications: (pendingApplications) => set({ pendingApplications }),
   setPendingReports: (pendingReports) => set({ pendingReports }),
+  setPendingPlaceRequests: (pendingPlaceRequests) => set({ pendingPlaceRequests }),
   decrement(key) {
     const n = get()[key];
     if (n != null) set({ [key]: Math.max(0, n - 1) } as Partial<AdminCountsState>);
   },
-  reset: () => set({ pendingApplications: null, pendingReports: null }),
+  reset: () => set({ pendingApplications: null, pendingReports: null, pendingPlaceRequests: null }),
 }));

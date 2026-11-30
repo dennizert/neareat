@@ -25,7 +25,8 @@ interface SessionState {
   restaurant: RestaurantSummary | null;
   /** Admin oturumunun 2FA durumu (#547). Restoranda her zaman `'none'`; oturumsuzken `null`. */
   mfa: MfaState | null;
-  /** Varsa admin oturumunun mutlak bitişi (ms). Bkz. `WebSessionPayload.absoluteExpiresAt`. */
+  /** Admin oturumunun boşta ve mutlak bitişi (ms; #558 oturum yanıtı). Restoranda `null`. */
+  idleExpiresAt: number | null;
   absoluteExpiresAt: number | null;
   notice: SessionNotice;
   /** `status === 'error'` iken gösterilecek metin. */
@@ -73,11 +74,16 @@ function isPanelRole(session: WebSessionPayload | null): session is WebSessionPa
   return !!session && (session.user.role === 'RESTAURANT' || session.user.role === 'ADMIN');
 }
 
+function ms(v: string | null | undefined): number | null {
+  const t = v ? Date.parse(v) : NaN;
+  return Number.isNaN(t) ? null : t;
+}
+
 function adminFields(session: WebSessionPayload) {
-  const abs = session.absoluteExpiresAt ? Date.parse(session.absoluteExpiresAt) : NaN;
   return {
     mfa: session.user.role === 'ADMIN' ? (session.mfa ?? 'required') : ('none' as MfaState),
-    absoluteExpiresAt: Number.isNaN(abs) ? null : abs,
+    idleExpiresAt: ms(session.idleExpiresAt),
+    absoluteExpiresAt: ms(session.absoluteExpiresAt),
   };
 }
 
@@ -104,6 +110,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   user: null,
   restaurant: null,
   mfa: null,
+  idleExpiresAt: null,
   absoluteExpiresAt: null,
   notice: null,
   bootstrapError: null,
@@ -115,7 +122,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     try {
       const session = await client.fetchSession(); // yalnızca 401 → null
       if (!isPanelRole(session)) {
-        set({ status: 'anonymous', user: null, restaurant: null, mfa: null, absoluteExpiresAt: null });
+        set({ status: 'anonymous', user: null, restaurant: null, mfa: null, idleExpiresAt: null, absoluteExpiresAt: null });
         return;
       }
       const { user, restaurant } = await resolve(session);
@@ -132,7 +139,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   async refresh() {
     const session = await client.fetchSession();
     if (!isPanelRole(session)) {
-      set({ status: 'anonymous', user: null, restaurant: null, mfa: null, absoluteExpiresAt: null });
+      set({ status: 'anonymous', user: null, restaurant: null, mfa: null, idleExpiresAt: null, absoluteExpiresAt: null });
       return false;
     }
     const { user, restaurant } = await resolve(session);
@@ -167,18 +174,18 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   async logout() {
     await client.logout();
     resetActivity();
-    set({ status: 'anonymous', user: null, restaurant: null, mfa: null, absoluteExpiresAt: null, notice: 'loggedOut', verificationJustSent: false });
+    set({ status: 'anonymous', user: null, restaurant: null, mfa: null, idleExpiresAt: null, absoluteExpiresAt: null, notice: 'loggedOut', verificationJustSent: false });
   },
 
   async logoutAll() {
     await client.logoutAll();
     resetActivity();
-    set({ status: 'anonymous', user: null, restaurant: null, mfa: null, absoluteExpiresAt: null, notice: 'loggedOut', verificationJustSent: false });
+    set({ status: 'anonymous', user: null, restaurant: null, mfa: null, idleExpiresAt: null, absoluteExpiresAt: null, notice: 'loggedOut', verificationJustSent: false });
   },
 
   clear(notice = null) {
     client.setCsrfToken(null);
-    set({ status: 'anonymous', user: null, restaurant: null, mfa: null, absoluteExpiresAt: null, notice, verificationJustSent: false });
+    set({ status: 'anonymous', user: null, restaurant: null, mfa: null, idleExpiresAt: null, absoluteExpiresAt: null, notice, verificationJustSent: false });
   },
 
   setNotice(notice) {
@@ -206,7 +213,7 @@ async function applyLogin(session: WebSessionPayload | null) {
     throw new WrongRoleError();
   }
   const { user, restaurant } = await resolve(session);
-  useSessionStore.setState({ status: 'authenticated', user, restaurant, mfa: 'none', absoluteExpiresAt: null, notice: null, bootstrapError: null });
+  useSessionStore.setState({ status: 'authenticated', user, restaurant, mfa: 'none', idleExpiresAt: null, absoluteExpiresAt: null, notice: null, bootstrapError: null });
 }
 
 /** Restoran panelin tamamını görebilir mi? (V2: PENDING/REJECTED yalnızca durum ekranı.) */

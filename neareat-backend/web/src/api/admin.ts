@@ -1,43 +1,34 @@
 /**
  * Admin API katmanı — web admin paneli ile backend arasındaki TEK sözleşme noktası (Faz 2).
  *
- * Bütün admin uç yolları, gövde alan adları, hata kodları ve yanıt normalizasyonu bu dosyada
- * toplandı: backend (#546-#550) paralel yazılırken sözleşme farkı çıkarsa yalnızca burası
- * değişir. Ekranlar bu dosyadaki fonksiyonları ve tipleri kullanır, `api`'ye doğrudan gitmez.
+ * Bütün admin uç yolları, gövde alan adları ve hata kodları bu dosyada toplandı; sözleşme
+ * değişirse yalnızca burası değişir. Ekranlar bu dosyadaki fonksiyonları kullanır.
  *
- * Kaynaklar:
- *  - ADR-001 §3 (giriş/2FA uçları), FAZ2-ANALIZ.md §2-§4, §8, issue #547-#550.
- *  - Mevcut uçlar: `routes/admin.js`, `routes/logs.js`, `routes/webhooks.js` (gövdeler koddan).
- *
- * DOĞRULANMAMIŞ VARSAYIMLAR (backend birleşince kontrol edilecek — hepsi `ADMIN_CONTRACT`'ta):
- *  - Oturum içi 2FA yeniden kurulumu `enroll/start`'a `{ password }` göndererek başlar
- *    (#548: "oturum içi yeniden kurulum dışında enroll/* → 409").
- *  - Kurtarma kodu yenileme: `POST /admin/login/web/mfa/recovery-codes` `{ code }`.
- *  - Ham levha ucu: `GET /admin/restaurants/:id/certificate/file` (#550 "ham dosya ucu").
- *  - Rozet yoklaması: `GET /admin/restaurants?status=PENDING&limit=1` ve
- *    `GET /admin/reports?status=PENDING&limit=1` → `total` (#547 NO_TOUCH listesine eklenmeli).
- *  - Yanıt alan adları için birkaç olası ad kabul edilir (`normalize*`).
+ * Kaynak: PR #558 (`routes/admin.js`, `controllers/adminWebAuthController.js`,
+ * `services/adminWebAuthService.js`, `services/adminMfaService.js`), ADR-001 §3, FAZ2-ANALIZ.
+ * Hata ayrımı `code` alanına göre yapılır; statü tek başına yetmez (ör. 429 hem e-posta kodu
+ * gönderim sınırı hem hesap kilidi olabilir).
  */
 import axios from 'axios';
 import api, { fetchSession, getErrorBody, getErrorCode, getStatus } from './client';
 import type { WebSessionPayload } from '../types';
 import type {
   AdminJob, AdminMetrics, AdminRestaurantDetail, AdminReview, AdminStats, AdminSubscriptionRow,
-  AdminUserRow, FunnelSummary, JobResult, LastPlayNotification, LogFilters, LogPage, MfaVerifyResult,
-  PlaceRequestPage, PlaceRequestStatus, RecoveryCodes, ReportAction, ReportPage, RestaurantPage, SubscriptionPage,
-  UserPage,
+  AdminUserRow, BadgeCounts, EnrollmentActivation, FunnelSummary, JobResult, LastPlayNotification, LogFilters, LogPage,
+  MfaEnrollment, MfaVerifyResult, PlaceRequestPage, PlaceRequestStatus, RecoveryCodes, ReportAction, ReportPage,
+  RestaurantPage, SubscriptionPage, UserPage,
 } from '../types/admin';
 import type { ApprovalStatus, UserRole } from '../types';
 
 export const ADMIN_CONTRACT = {
-  // Giriş + 2FA (ADR-001 §3, #548). Hepsi `/api` altında.
+  // Giriş + 2FA (#548)
   login: '/admin/login/web',
   mfa: '/admin/login/web/mfa',
   enrollStart: '/admin/login/web/mfa/enroll/start',
   enrollConfirm: '/admin/login/web/mfa/enroll/confirm',
   enrollActivate: '/admin/login/web/mfa/enroll/activate',
-  regenerateRecovery: '/admin/login/web/mfa/recovery-codes', // VARSAYIM
-  // Mevcut uçlar
+  regenerateRecovery: '/admin/login/web/mfa/recovery-codes',
+  badgeCounts: '/admin/badge-counts',
   stats: '/admin/stats',
   metrics: '/admin/metrics',
   analytics: '/admin/analytics/summary',
@@ -56,94 +47,89 @@ export const ADMIN_CONTRACT = {
   review: (id: string) => `/admin/reviews/${encodeURIComponent(id)}`,
   placeRequests: '/admin/place-requests',
   placeRequestReview: (id: string) => `/admin/place-requests/${encodeURIComponent(id)}/review`,
-  subscriptions: '/admin/subscriptions', // #549
+  subscriptions: '/admin/subscriptions',
   /** `/api` DIŞINDA (webhooks router'ı). Aynı origin. */
   lastPlayNotification: '/webhooks/google-play/last',
 } as const;
 
 /**
- * #550 ham levha ucu — tarayıcı `<img>`/`<iframe>`/indirme bağlantısında DOĞRUDAN kullanır
- * (aynı origin, çerez otomatik gider). Levha hiçbir zaman data URL olarak DOM'a konmaz.
+ * #550 ham levha ucu — tarayıcı `<img>`/`<iframe>`/bağlantıda DOĞRUDAN kullanır (aynı origin,
+ * çerez otomatik gider; panel CSP'sinde `frame-src 'self'`). Levha asla data URL olarak DOM'a
+ * konmaz. `download` → `?download=1` (sunucu `Content-Disposition: attachment` verir).
  */
-export function taxCertificateFileUrl(restaurantId: string): string {
-  return `/api/admin/restaurants/${encodeURIComponent(restaurantId)}/certificate/file`; // VARSAYIM
+export function taxCertificateFileUrl(restaurantId: string, download = false): string {
+  return `/api/admin/restaurants/${encodeURIComponent(restaurantId)}/certificate/file${download ? '?download=1' : ''}`;
 }
 
-// ─── Hata sınıflandırma ──────────────────────────────────────────────────────
+// ─── Hata sınıflandırma (PR #558 kodları) ────────────────────────────────────
 
-export type MfaErrorKind = 'invalid' | 'expired' | 'locked' | 'sessionGone' | 'unavailable' | 'conflict' | 'network' | 'unknown';
+export type MfaErrorKind =
+  | 'codeInvalid'        // 400 MFA_CODE_INVALID (+attemptsRemaining) / EMAIL_CODE_INVALID (süresi geçmiş dahil)
+  | 'passwordInvalid'    // 400 PASSWORD_INVALID
+  | 'enrollNotStarted'   // 400 MFA_ENROLL_NOT_STARTED
+  | 'throttled'          // 429 EMAIL_THROTTLED
+  | 'locked'             // 429 ACCOUNT_LOCKED (ya da kodsuz 429)
+  | 'sessionGone'        // 401 WEB_SESSION_INVALID (5. hatalı deneme / boşta)
+  | 'sendFailed'         // 503 EMAIL_SEND_FAILED
+  | 'notConfigured'      // 503 MFA_NOT_CONFIGURED
+  | 'secretUnreadable'   // 503 MFA_SECRET_UNREADABLE
+  | 'alreadyEnabled'     // 409 MFA_ALREADY_ENABLED
+  | 'enrollRequired'     // 409 MFA_ENROLL_REQUIRED
+  | 'mfaRequired'        // 403 MFA_REQUIRED
+  | 'network'
+  | 'unknown';
 
-/**
- * 2FA adımlarındaki hata → ekran durumu (FAZ2-ANALIZ §4-7/8, §8):
- * 401 = oturum silindi (5 hatalı deneme / boşta) → baştan giriş; 429 = hesap kilidi;
- * 400 = yanlış/süresi geçmiş kod; 409 = 2FA zaten etkin; 503 = kod gönderilemedi / 2FA kapalı.
- */
-export function classifyMfaError(err: unknown): MfaErrorKind {
-  if (axios.isAxiosError(err) && !err.response) return 'network';
+export interface MfaError { kind: MfaErrorKind; message: string; attemptsRemaining: number | null }
+
+const CODE_KIND: Record<string, MfaErrorKind> = {
+  MFA_CODE_INVALID: 'codeInvalid',
+  EMAIL_CODE_INVALID: 'codeInvalid',
+  PASSWORD_INVALID: 'passwordInvalid',
+  MFA_ENROLL_NOT_STARTED: 'enrollNotStarted',
+  EMAIL_THROTTLED: 'throttled',
+  ACCOUNT_LOCKED: 'locked',
+  WEB_SESSION_INVALID: 'sessionGone',
+  EMAIL_SEND_FAILED: 'sendFailed',
+  MFA_NOT_CONFIGURED: 'notConfigured',
+  MFA_SECRET_UNREADABLE: 'secretUnreadable',
+  MFA_ALREADY_ENABLED: 'alreadyEnabled',
+  MFA_ENROLL_REQUIRED: 'enrollRequired',
+  MFA_REQUIRED: 'mfaRequired',
+};
+
+const FALLBACK_MESSAGE: Record<MfaErrorKind, string> = {
+  codeInvalid: 'Kod hatalı. Lütfen tekrar deneyin.',
+  passwordInvalid: 'Şifre hatalı.',
+  enrollNotStarted: 'Kurulum başlatılmamış ya da süresi dolmuş. Yeni kod isteyin.',
+  throttled: 'Çok fazla kod istendi. Lütfen bir süre sonra tekrar deneyin.',
+  locked: 'Çok fazla hatalı deneme yapıldı. Güvenliğiniz için 15 dakika sonra tekrar deneyin.',
+  sessionGone: 'Çok fazla hatalı deneme ya da oturum süresi doldu. Baştan giriş yapın.',
+  sendFailed: 'Doğrulama kodu gönderilemedi. Lütfen birkaç dakika sonra tekrar deneyin.',
+  notConfigured: 'İki adımlı doğrulama sunucuda yapılandırılmamış. Sistem yöneticisiyle iletişime geçin.',
+  secretUnreadable: 'İki adımlı doğrulama şu anda doğrulanamıyor. Kurtarma kodunuzla giriş yapın ya da sistem yöneticisiyle iletişime geçin.',
+  alreadyEnabled: 'İki adımlı doğrulama zaten etkin.',
+  enrollRequired: 'Önce iki adımlı doğrulamayı kurmanız gerekiyor.',
+  mfaRequired: 'İki adımlı doğrulama gerekiyor.',
+  network: 'Sunucuya ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.',
+  unknown: 'Doğrulama yapılamadı. Lütfen tekrar deneyin.',
+};
+
+/** 2FA adımlarındaki hatayı `code`'a göre ekran durumuna çevirir; sunucunun Türkçe metni önceliklidir. */
+export function classifyMfaError(err: unknown): MfaError {
+  if (axios.isAxiosError(err) && !err.response) return { kind: 'network', message: FALLBACK_MESSAGE.network, attemptsRemaining: null };
   const status = getStatus(err);
-  const code = (getErrorCode(err) ?? '').toUpperCase();
-  if (status === 401) return 'sessionGone';
-  if (status === 429) return 'locked';
-  if (status === 409) return 'conflict';
-  if (status === 503) return 'unavailable';
-  if (status === 400 || status === 403) return /EXPIRED/.test(code) ? 'expired' : 'invalid';
-  return 'unknown';
-}
-
-export function mfaErrorMessage(kind: MfaErrorKind, err?: unknown): string {
-  switch (kind) {
-    case 'invalid': return 'Kod hatalı. Lütfen tekrar deneyin.';
-    case 'expired': return 'Kodun süresi dolmuş. Yeni kod isteyin.';
-    case 'locked': return 'Çok fazla hatalı deneme yapıldı. Güvenliğiniz için 15 dakika sonra tekrar deneyin.';
-    case 'sessionGone': return 'Çok fazla hatalı deneme ya da oturum süresi doldu. Baştan giriş yapın.';
-    case 'unavailable': {
-      const b = getErrorBody(err);
-      return typeof b?.error === 'string' && b.error ? b.error : 'İşlem şu anda yapılamıyor. Lütfen biraz sonra tekrar deneyin.';
-    }
-    case 'conflict': return 'İki adımlı doğrulama zaten etkin.';
-    case 'network': return 'Sunucuya ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.';
-    default: return 'Doğrulama yapılamadı. Lütfen tekrar deneyin.';
+  const body = getErrorBody(err);
+  const code = getErrorCode(err) ?? '';
+  let kind: MfaErrorKind = CODE_KIND[code] ?? 'unknown';
+  if (kind === 'unknown') {
+    if (status === 401) kind = 'sessionGone';
+    else if (status === 429) kind = 'locked';
   }
-}
-
-// ─── Normalizasyon (alan adı farklarına dayanıklı) ───────────────────────────
-
-function pick<T>(obj: unknown, keys: string[]): T | undefined {
-  if (!obj || typeof obj !== 'object') return undefined;
-  for (const k of keys) {
-    const v = (obj as Record<string, unknown>)[k];
-    if (v !== undefined && v !== null) return v as T;
-  }
-  return undefined;
-}
-
-export function normalizeOtpauthUri(data: unknown): string | null {
-  const v = pick<string>(data, ['otpauthUri', 'otpauthUrl', 'otpauth', 'uri', 'url']);
-  return typeof v === 'string' && v.startsWith('otpauth://') ? v : null;
-}
-
-export function normalizeRecoveryCodes(data: unknown): string[] {
-  const v = pick<unknown>(data, ['recoveryCodes', 'codes']);
-  return Array.isArray(v) ? v.filter((c): c is string => typeof c === 'string' && c.length > 0) : [];
-}
-
-export function normalizeMfaResult(data: unknown, usedRecoveryCode: boolean): MfaVerifyResult {
-  const n = pick<number>(data, ['remainingRecoveryCodes', 'recoveryCodesRemaining', 'remaining']);
-  return { usedRecoveryCode, remainingRecoveryCodes: typeof n === 'number' ? n : null };
-}
-
-export function normalizeSubscriptionRow(raw: Record<string, unknown>, i: number): AdminSubscriptionRow {
-  const restaurant = (raw.restaurant ?? raw.restaurantProfile) as Record<string, unknown> | undefined;
-  const user = (raw.user ?? raw.owner) as Record<string, unknown> | undefined;
-  const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
-  return {
-    id: str(raw.id) ?? String(i),
-    restaurantName: str(raw.restaurantName) ?? str(raw.businessName) ?? str(restaurant?.businessName) ?? str(restaurant?.displayName),
-    ownerEmail: str(raw.ownerEmail) ?? str(raw.email) ?? str(user?.email),
-    provider: str(raw.provider),
-    status: str(raw.status) ?? 'unknown',
-    expiresAt: str(raw.expiresAt),
-  };
+  const attempts = typeof body?.attemptsRemaining === 'number' ? body.attemptsRemaining : null;
+  const server = typeof body?.error === 'string' && body.error ? body.error : null;
+  let message = server ?? FALLBACK_MESSAGE[kind];
+  if (kind === 'codeInvalid' && attempts != null) message += ` Kalan deneme hakkı: ${attempts}.`;
+  return { kind, message, attemptsRemaining: attempts };
 }
 
 /** 2FA ekranlarında kullanıcıdan gelen kodun temizliği (boşluk/tire). Sunucu da temizler. */
@@ -159,36 +145,48 @@ export async function loginAdminWeb(email: string, password: string): Promise<We
   return fetchSession();
 }
 
-/** TOTP ya da kurtarma kodu. Başarıda oturum kimliği yenilenir → CSRF token'ı yeniden çekilir. */
+/**
+ * TOTP → 204; kurtarma kodu → 200 `{ recoveryCodesRemaining }`. İkisinde de oturum kimliği
+ * yenilenir (yeni çerez + yeni CSRF) → oturum yeniden çekilir.
+ */
 export async function verifyMfa(input: { code: string } | { recoveryCode: string }): Promise<MfaVerifyResult> {
   const { data } = await api.post(ADMIN_CONTRACT.mfa, input);
   await fetchSession();
-  return normalizeMfaResult(data, 'recoveryCode' in input);
+  const n = data && typeof data.recoveryCodesRemaining === 'number' ? data.recoveryCodesRemaining : null;
+  return { usedRecoveryCode: 'recoveryCode' in input, recoveryCodesRemaining: n };
 }
 
-/** İlk kayıt: gövdesiz. Oturum içi yeniden kurulum: `{ password }` (VARSAYIM). */
-export async function startEnrollment(password?: string): Promise<void> {
-  await api.post(ADMIN_CONTRACT.enrollStart, password ? { password } : {});
+/** İlk kayıt: gövdesiz. Oturum içi yeniden kurulum: `{ password }`. → `{ expiresInSeconds }` (600). */
+export async function startEnrollment(password?: string): Promise<{ expiresInSeconds: number }> {
+  const { data } = await api.post(ADMIN_CONTRACT.enrollStart, password ? { password } : {});
+  return { expiresInSeconds: typeof data?.expiresInSeconds === 'number' ? data.expiresInSeconds : 600 };
 }
 
-/** E-posta kodu → otpauth URI'si (YALNIZCA BİR KEZ döner; saklanmaz, yalnız bellekte). */
-export async function confirmEnrollment(emailCode: string): Promise<string> {
+/** E-posta kodu → `{ otpauthUri, manualEntryKey }` (YALNIZCA BİR KEZ; saklanmaz, yalnız bellekte). */
+export async function confirmEnrollment(emailCode: string): Promise<MfaEnrollment> {
   const { data } = await api.post(ADMIN_CONTRACT.enrollConfirm, { emailCode });
-  const uri = normalizeOtpauthUri(data);
-  if (!uri) throw new Error('Doğrulama bağlantısı alınamadı. Kaydı baştan başlatın.');
-  return uri;
+  if (typeof data?.otpauthUri !== 'string' || !data.otpauthUri.startsWith('otpauth://')) {
+    throw new Error('Doğrulama bağlantısı alınamadı. Kaydı baştan başlatın.');
+  }
+  return { otpauthUri: data.otpauthUri, manualEntryKey: typeof data.manualEntryKey === 'string' ? data.manualEntryKey : null };
 }
 
-/** İlk TOTP → 2FA etkin, oturum kimliği yenilenir, 10 kurtarma kodu BİR KEZ döner. */
-export async function activateEnrollment(code: string): Promise<RecoveryCodes> {
+/**
+ * İlk TOTP → etkinleşir, oturum kimliği yenilenir. İlk kayıtta 10 kurtarma kodu BİR KEZ döner;
+ * yeniden kurulumda `recoveryCodes: []` (mevcut kodlar geçerli kalır) + `otherSessionsRevoked`.
+ */
+export async function activateEnrollment(code: string): Promise<EnrollmentActivation> {
   const { data } = await api.post(ADMIN_CONTRACT.enrollActivate, { code });
   await fetchSession();
-  return { recoveryCodes: normalizeRecoveryCodes(data) };
+  return {
+    recoveryCodes: Array.isArray(data?.recoveryCodes) ? data.recoveryCodes : [],
+    otherSessionsRevoked: data?.otherSessionsRevoked === true,
+  };
 }
 
 export async function regenerateRecoveryCodes(code: string): Promise<RecoveryCodes> {
   const { data } = await api.post(ADMIN_CONTRACT.regenerateRecovery, { code });
-  return { recoveryCodes: normalizeRecoveryCodes(data) };
+  return { recoveryCodes: Array.isArray(data?.recoveryCodes) ? data.recoveryCodes : [] };
 }
 
 // ─── Metrikler, joblar, loglar (#552) ────────────────────────────────────────
@@ -249,8 +247,8 @@ export async function rejectRestaurant(id: string, rejectionReason: string): Pro
 
 export const USER_PAGE_SIZE = 30;
 
-/** Backend `role` filtresini zorunlu uygular (varsayılan USER) — "Tümü" seçeneği yoktur. */
-export async function getUsers(q: { search?: string; role: UserRole; page?: number }): Promise<UserPage> {
+/** `role=ALL` → rol filtresi yok (#558); parametre verilmezse backend USER varsayar. */
+export async function getUsers(q: { search?: string; role: UserRole | 'ALL'; page?: number }): Promise<UserPage> {
   const params: Record<string, string | number> = { role: q.role, page: q.page ?? 1, limit: USER_PAGE_SIZE };
   if (q.search) params.search = q.search;
   const { data } = await api.get<UserPage>(ADMIN_CONTRACT.users, { params });
@@ -303,18 +301,17 @@ export async function markPlaceRequestReviewed(id: string): Promise<void> {
   await api.patch(ADMIN_CONTRACT.placeRequestReview(id));
 }
 
-/** #549 sayfa boyutu belirtilmedi — VARSAYIM 20 (yalnızca "x-y / toplam" metni için). */
+/** `GET /admin/subscriptions` sayfa boyutu (#558). */
 export const SUBSCRIPTION_PAGE_SIZE = 20;
 
 export async function getSubscriptions(q: { status?: string; page?: number }): Promise<SubscriptionPage> {
   const params: Record<string, string | number> = { page: q.page ?? 1 };
   if (q.status) params.status = q.status;
-  const { data } = await api.get(ADMIN_CONTRACT.subscriptions, { params });
-  const items = Array.isArray(data?.items) ? data.items : [];
+  const { data } = await api.get<SubscriptionPage>(ADMIN_CONTRACT.subscriptions, { params });
   return {
-    items: items.map((r: Record<string, unknown>, i: number) => normalizeSubscriptionRow(r, i)),
-    total: typeof data?.total === 'number' ? data.total : items.length,
-    page: typeof data?.page === 'number' ? data.page : q.page ?? 1,
+    items: Array.isArray(data?.items) ? (data.items as AdminSubscriptionRow[]) : [],
+    total: data?.total ?? 0,
+    page: data?.page ?? q.page ?? 1,
   };
 }
 
@@ -323,15 +320,13 @@ export async function getLastPlayNotification(): Promise<LastPlayNotification | 
   return data?.last ?? null;
 }
 
-// ─── Rozet yoklaması (oturumu UZATMAZ — #547 NO_TOUCH listesi) ───────────────
+// ─── Rozet yoklaması (oturumu UZATMAZ — NO_TOUCH `GET /api/admin/badge-counts`) ─
 
-export async function getPendingApplicationCount(): Promise<number> {
-  const { data } = await api.get<RestaurantPage>(ADMIN_CONTRACT.restaurants, { params: { status: 'PENDING', page: 1, limit: 1 }, noTouch: true });
-  return data?.total ?? 0;
+export async function getBadgeCounts(): Promise<BadgeCounts> {
+  const { data } = await api.get<BadgeCounts>(ADMIN_CONTRACT.badgeCounts, { noTouch: true });
+  return {
+    pendingRestaurants: data?.pendingRestaurants ?? 0,
+    pendingReports: data?.pendingReports ?? 0,
+    pendingPlaceRequests: data?.pendingPlaceRequests ?? 0,
+  };
 }
-
-export async function getPendingReportCount(): Promise<number> {
-  const { data } = await api.get<ReportPage>(ADMIN_CONTRACT.reports, { params: { status: 'PENDING', page: 1, limit: 1 }, noTouch: true });
-  return data?.total ?? 0;
-}
-

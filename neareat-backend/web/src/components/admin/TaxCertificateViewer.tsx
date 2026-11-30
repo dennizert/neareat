@@ -27,7 +27,7 @@ export function TaxCertificateViewer({ restaurantId, hasCertificate, type, name 
   const links = (
     <div className="row">
       <a className="btn btn-secondary btn-sm" href={url} target="_blank" rel="noopener noreferrer">Yeni sekmede aç</a>
-      <a className="btn btn-secondary btn-sm" href={url} download={fileName}>İndir</a>
+      <a className="btn btn-secondary btn-sm" href={taxCertificateFileUrl(restaurantId, true)} download={fileName}>İndir</a>
     </div>
   );
 

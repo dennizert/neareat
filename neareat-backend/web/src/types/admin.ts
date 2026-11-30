@@ -5,12 +5,16 @@ import type { ApprovalStatus, UserRole } from './index';
 
 // ─── 2FA ─────────────────────────────────────────────────────────────────────
 
-/** `enroll/confirm` yanıtı (normalize edilmiş). URI yalnızca bir kez döner. */
-export interface MfaEnrollment { otpauthUri: string }
-/** `enroll/activate` ve kurtarma kodu yenileme yanıtı. Kodlar yalnızca bir kez döner. */
+/** `enroll/confirm` yanıtı. Yalnızca bir kez döner. */
+export interface MfaEnrollment { otpauthUri: string; manualEntryKey: string | null }
+/** Kurtarma kodu yenileme yanıtı. Kodlar yalnızca bir kez döner. */
 export interface RecoveryCodes { recoveryCodes: string[] }
-/** `login/web/mfa` başarı yanıtı. TOTP ile `remainingRecoveryCodes` gelmeyebilir. */
-export interface MfaVerifyResult { usedRecoveryCode: boolean; remainingRecoveryCodes: number | null }
+/** `enroll/activate`: ilk kayıtta 10 kod; yeniden kurulumda boş dizi + diğer oturumlar kapandı mı. */
+export interface EnrollmentActivation { recoveryCodes: string[]; otherSessionsRevoked: boolean }
+/** `login/web/mfa`: TOTP → 204 (sayı yok); kurtarma kodu → `recoveryCodesRemaining`. */
+export interface MfaVerifyResult { usedRecoveryCode: boolean; recoveryCodesRemaining: number | null }
+/** `GET /admin/badge-counts` (NO_TOUCH). */
+export interface BadgeCounts { pendingRestaurants: number; pendingReports: number; pendingPlaceRequests: number }
 
 // ─── Metrikler ───────────────────────────────────────────────────────────────
 
@@ -147,13 +151,15 @@ export interface PlaceRequestRow {
 }
 export interface PlaceRequestPage { requests: PlaceRequestRow[]; total: number; page: number; pages: number }
 
-/** #549 satırı (normalize edilmiş). Kart / ödeme token'ı alanı yoktur. */
+/** #549/#558 satırı. Kart / ödeme token'ı alanı yoktur. */
 export interface AdminSubscriptionRow {
   id: string;
+  restaurantId: string | null;
   restaurantName: string | null;
   ownerEmail: string | null;
   provider: string | null;
   status: string;
+  startedAt: string | null;
   expiresAt: string | null;
 }
 export interface SubscriptionPage { items: AdminSubscriptionRow[]; total: number; page: number }

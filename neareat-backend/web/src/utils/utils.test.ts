@@ -60,7 +60,8 @@ describe('form doğrulamaları (backend metinleri)', () => {
   it('dosya kuralları', () => {
     expect(v.validateFile({ type: 'application/pdf', size: 10 }, v.TAX_CERT_RULE)).toBeNull(); // #553
     expect(v.validateFile({ type: 'application/x-msdownload', size: 10 }, v.TAX_CERT_RULE)).toBe(v.TAX_CERT_RULE.typeMessage);
-    expect(v.validateFile({ type: 'image/png', size: 3.6 * 1024 * 1024 }, v.TAX_CERT_RULE)).toBe(v.TAX_CERT_RULE.sizeMessage);
+    expect(v.validateFile({ type: 'image/png', size: 5 * 1024 * 1024 + 1 }, v.TAX_CERT_RULE)).toBe(v.TAX_CERT_RULE.sizeMessage); // #558: 5 MB
+    expect(v.validateFile({ type: 'application/pdf', size: 5 * 1024 * 1024 }, v.TAX_CERT_RULE)).toBeNull();
     expect(v.validateFile({ type: 'image/jpeg', size: 1000 }, v.TAX_CERT_RULE)).toBeNull();
     expect(v.validateFile({ type: 'image/gif', size: 1 }, v.PHOTO_RULE)).toBe(v.PHOTO_RULE.typeMessage);
     expect(v.validateFile({ type: 'image/webp', size: 5 * 1024 * 1024 + 1 }, v.PHOTO_RULE)).toBe('Fotoğraf en fazla 5 MB olabilir.');
@@ -142,12 +143,12 @@ describe('başvuru', () => {
     expect(conflictTarget('Bu e-posta zaten kayıtlı')).toEqual({ step: 0, field: 'email' });
     expect(conflictTarget('Bu vergi numarası zaten kayıtlı')).toEqual({ step: 1, field: 'taxNumber' });
   });
-  it('gövde: seçilen yer ve levha gönderilir; 3,5 MB levha 5 MB sınırına sığar', () => {
-    const big = 'data:image/png;base64,' + 'A'.repeat(Math.ceil((3.5 * 1024 * 1024 * 4) / 3));
+  it('gövde: seçilen yer ve levha gönderilir; 5 MB levha 7 MB sınırına sığar (#558)', () => {
+    const big = 'data:image/png;base64,' + 'A'.repeat(Math.ceil((5 * 1024 * 1024 * 4) / 3));
     const p = buildPayload({ ...EMPTY_FORM, email: ' A@B.CO ', place: { placeId: 'pid', name: 'N', vicinity: 'Adr', photoUrl: 'u' }, taxCertificate: { name: 'l.png', size: 1, dataUrl: big } });
     expect(p).toMatchObject({ email: 'a@b.co', placeId: 'pid', placeName: 'N', placeAddress: 'Adr', placePhotoUrl: 'u' });
     expect(payloadFitsBodyLimit(p)).toBe(true);
-    expect(payloadFitsBodyLimit({ ...p, taxCertificateData: 'A'.repeat(5 * 1024 * 1024) })).toBe(false);
+    expect(payloadFitsBodyLimit({ ...p, taxCertificateData: 'A'.repeat(7 * 1024 * 1024) })).toBe(false);
   });
 });
 
