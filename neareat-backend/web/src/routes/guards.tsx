@@ -6,7 +6,7 @@ import { EmptyState } from '../components/Feedback';
 import { Button } from '../components/Button';
 import VerifyEmailPrompt from '../pages/VerifyEmailPrompt';
 
-function FullPageLoading() {
+export function FullPageLoading() {
   return (
     <main className="auth" id="icerik" aria-busy="true">
       <div role="status" className="subtle">Yükleniyor…</div>
@@ -29,9 +29,13 @@ export function SessionErrorScreen() {
   );
 }
 
-/** Oturum yoksa her panel yolu `/giris?donus=<yol>`'a gider; girişten sonra o yola dönülür. */
+/**
+ * Oturum yoksa her panel yolu `/giris?donus=<yol>`'a gider; girişten sonra o yola dönülür.
+ * Faz 2: admin oturumu restoran yollarına giremez → `/admin` (#551).
+ */
 export function RequireSession({ children }: { children: ReactNode }) {
   const status = useSessionStore((s) => s.status);
+  const role = useSessionStore((s) => s.user?.role);
   const location = useLocation();
   if (status === 'unknown' || status === 'loading') return <FullPageLoading />;
   if (status === 'error') return <SessionErrorScreen />;
@@ -40,6 +44,7 @@ export function RequireSession({ children }: { children: ReactNode }) {
     const q = from && from !== '/' ? `?donus=${encodeURIComponent(from)}` : '';
     return <Navigate to={`/giris${q}`} replace state={{ from }} />;
   }
+  if (role === 'ADMIN') return <Navigate to="/admin" replace />;
   return <>{children}</>;
 }
 
@@ -61,9 +66,11 @@ export function RequireApproved({ children }: { children: ReactNode }) {
 export function PublicOnly({ children }: { children: ReactNode }) {
   const status = useSessionStore((s) => s.status);
   const restaurant = useSessionStore((s) => s.restaurant);
+  const role = useSessionStore((s) => s.user?.role);
   const location = useLocation();
   if (status === 'unknown' || status === 'loading') return <FullPageLoading />;
   if (status === 'error') return <SessionErrorScreen />;
+  if (status === 'authenticated' && role === 'ADMIN') return <Navigate to="/admin" replace />;
   if (status === 'authenticated') {
     const back = safeReturnPath(new URLSearchParams(location.search).get('donus'));
     return <Navigate to={canUsePanel(restaurant) ? (back ?? '/') : '/basvuru-durumu'} replace />;
