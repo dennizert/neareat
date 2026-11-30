@@ -31,6 +31,7 @@ import AdminEnrollPage, { RecoveryCodesLostScreen } from './pages/admin/AdminEnr
 import AdminSecurityPage from './pages/admin/AdminSecurityPage';
 import MetricsPage from './pages/admin/MetricsPage';
 import LogsPage from './pages/admin/LogsPage';
+import ApprovalsPage from './pages/admin/ApprovalsPage';
 import AdminPlaceholderPage, { AdminNotFoundPage } from './pages/admin/AdminPlaceholderPage';
 
 export function AppRoutes() {
@@ -48,7 +49,7 @@ export function AppRoutes() {
       <Route path="/admin/2fa-kurulum" element={<RequireAdminMfaStep step="enroll" whenDone={<RecoveryCodesLostScreen />}><AdminEnrollPage /></RequireAdminMfaStep>} />
       <Route path="/admin" element={<RequireAdmin><AdminShell /></RequireAdmin>}>
         <Route index element={<MetricsPage />} />
-        <Route path="onaylar" element={<AdminPlaceholderPage title="Restoran onayları" />} />
+        <Route path="onaylar" element={<ApprovalsPage />} />
         <Route path="kullanicilar" element={<AdminPlaceholderPage title="Kullanıcılar" />} />
         <Route path="sikayetler" element={<AdminPlaceholderPage title="Şikâyetler" />} />
         <Route path="yorumlar" element={<AdminPlaceholderPage title="Yorumlar" />} />

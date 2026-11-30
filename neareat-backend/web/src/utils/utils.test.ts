@@ -58,7 +58,8 @@ describe('form doğrulamaları (backend metinleri)', () => {
     expect(v.validateCampaignMessage('x'.repeat(201))).toBe(v.MSG.campaignLong);
   });
   it('dosya kuralları', () => {
-    expect(v.validateFile({ type: 'application/pdf', size: 10 }, v.TAX_CERT_RULE)).toBe(v.TAX_CERT_RULE.typeMessage);
+    expect(v.validateFile({ type: 'application/pdf', size: 10 }, v.TAX_CERT_RULE)).toBeNull(); // #553
+    expect(v.validateFile({ type: 'application/x-msdownload', size: 10 }, v.TAX_CERT_RULE)).toBe(v.TAX_CERT_RULE.typeMessage);
     expect(v.validateFile({ type: 'image/png', size: 3.6 * 1024 * 1024 }, v.TAX_CERT_RULE)).toBe(v.TAX_CERT_RULE.sizeMessage);
     expect(v.validateFile({ type: 'image/jpeg', size: 1000 }, v.TAX_CERT_RULE)).toBeNull();
     expect(v.validateFile({ type: 'image/gif', size: 1 }, v.PHOTO_RULE)).toBe(v.PHOTO_RULE.typeMessage);
