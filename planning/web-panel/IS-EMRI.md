@@ -339,3 +339,4 @@ Not: İş emri `docs/` (GitHub Pages) yerine `planning/web-panel/` altına taş�
 - `MFA_ENCRYPTION_KEY` üretimde **zorunlu** (Faz 1 V6 ertelemesi).
 - ADMIN şifre sıfırlama bağlantısı panele (`/panel/sifre-sifirla`) — admin web girişi bu fazda geliyor.
 - Admin oturumunun boşta kalma süresi (ADR: kısa, ~30 dk) — bildirim yoklaması oturumu "dokunmamalı" (Faz 1'de unread-count için yapıldı; admin yoklamaları da aynı kurala uymalı).
+- **Faz 2 kararları (2026-11-30):** Tek admin hesabı var, e-postası erişilebilir · 2FA telefon + kurtarma kodları birlikte kaybolursa sıfırlama YALNIZCA Railway kabuğunda `admin:mfa-reset` komutuyla (web'den sıfırlama yok) · `/admin/seed` ucu TAMAMEN kaldırılır, yerine `admin:create` komutu · mobil admin Faz 4'e kadar kalır (`ADMIN_WEB_ONLY` Faz 4'te açılır) · UserLog saklama süresinde bu fazda değişiklik yok.
