@@ -36,12 +36,14 @@ describe('sendPasswordResetEmail — role göre bağlantı', () => {
     expect(html).not.toContain('/reset-password?token=');
   });
 
-  it('ADMIN → Faz 2\'ye kadar mevcut bağlantı (panel admin girişi yok)', async () => {
+  // Faz 2 (#547): admin web girişi geldiği için ADMIN bağlantısı da panele gider. Bu test Faz 1'de
+  // "mevcut bağlantı" diyordu — gereksinim değişti (bilinçli istisna, PR açıklamasında).
+  it('ADMIN → PUBLIC_WEB_ORIGIN/panel/sifre-sifirla?token= (Faz 2, #547)', async () => {
     const { sendPasswordResetEmail } = load();
     await sendPasswordResetEmail('a@x.com', 'Admin', 'tok-a', { role: 'ADMIN' });
     const { html } = mockSend.mock.calls[0][0];
-    expect(html).toContain('https://eatlas.test/reset-password?token=tok-a');
-    expect(html).not.toContain('/panel/');
+    expect(html).toContain('https://panel.eatlas.test/panel/sifre-sifirla?token=tok-a');
+    expect(html).not.toContain('/reset-password?token=');
   });
 
   it('USER → mevcut uygulama bağlantısı', async () => {

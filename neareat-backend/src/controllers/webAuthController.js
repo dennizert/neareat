@@ -10,6 +10,7 @@ const { sanitizeUser } = require('../utils/userDto');
 const { serializeSessionCookie } = require('../utils/cookies');
 const { logRequest } = require('../services/logService');
 const { loginWithPassword, loginWithGoogle } = require('../services/webAuthService');
+const { mfaStatusForSession } = require('../services/adminMfaService');
 const {
   WEB_SESSION_COOKIE, resolveWebSession, revokeWebSession, revokeAllWebSessions,
 } = require('../services/webSessionService');
@@ -55,9 +56,23 @@ async function webGoogleLogin(req, res, next) {
 }
 
 // GET /api/auth/web/session → { user, csrfToken, mfa }
-function getWebSession(req, res) {
-  res.set('Cache-Control', 'no-store');
-  res.json({ user: sanitizeUser(req.user), csrfToken: req.webSession.csrfSecret, mfa: 'none' });
+// mfa (#547): restoran → 'none'; admin → 'enroll' (2FA kurulmamış) | 'required' (bu oturumda
+// doğrulanmamış) | 'none' (doğrulanmış).
+async function getWebSession(req, res, next) {
+  try {
+    const mfa = await mfaStatusForSession(req.user, req.webSession);
+    res.set('Cache-Control', 'no-store');
+    const body = { user: sanitizeUser(req.user), csrfToken: req.webSession.csrfSecret, mfa };
+    // Admin (#547): panelin "oturumunuz bitmek üzere" uyarısı için. Restoran yanıtı değişmez.
+    // `idleExpiresAt` en çok 1 dk eski olabilir (lastSeenAt yazma aralığı).
+    if (req.user.role === 'ADMIN') {
+      body.idleExpiresAt = req.webSession.idleExpiresAt;
+      body.absoluteExpiresAt = req.webSession.absoluteExpiresAt;
+    }
+    res.json(body);
+  } catch (err) {
+    next(err);
+  }
 }
 
 // POST /api/auth/web/logout — yalnızca BU oturumu siler.

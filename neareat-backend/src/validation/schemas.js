@@ -45,6 +45,32 @@ const webGoogleLoginSchema = z.object({
   credential: z.string().min(1, 'credential zorunlu').max(4096, 'credential çok uzun'),
 });
 
+// ─── Admin web 2FA (#548) ──────────────────────────────────────────────────────
+// Kodlar string ya da sayı gelebilir (istemci `<input inputmode=numeric>` değerini sayıya
+// çevirebilir); biçim kontrolü servistedir (yanlış biçim de "hatalı kod" sayılır, istisna yok).
+const codeValue = z.union([z.string(), z.number()], { error: 'Kod zorunlu' }).transform((v) => String(v)).pipe(z.string().max(64, 'Kod çok uzun'));
+
+// POST /api/admin/login/web/mfa — { code } ya da { recoveryCode }, ikisinden yalnızca biri.
+const adminMfaVerifySchema = z.object({
+  code: codeValue.optional(),
+  recoveryCode: codeValue.optional(),
+}).refine((b) => (b.code === undefined) !== (b.recoveryCode === undefined), {
+  message: 'Doğrulama kodu ya da kurtarma kodu girin.',
+});
+
+// enroll/confirm, reenroll/confirm
+const adminEmailCodeSchema = z.object({ emailCode: codeValue });
+
+// enroll/activate, reenroll/activate, recovery-codes
+const adminTotpSchema = z.object({ code: codeValue });
+
+// enroll/start — ilk kayıtta gövdesiz; oturum içi yeniden kurulumda `{ password }` (zorunluluğu
+// serviste: yalnızca yeniden kurulumda istenir).
+const adminEnrollStartSchema = z.object({
+  password: z.string().min(1, 'Şifre zorunlu').max(256, 'Şifre çok uzun').optional(),
+});
+
 module.exports = {
   registerSchema, loginEmailSchema, reviewCreateSchema, reviewUpdateSchema, webGoogleLoginSchema,
+  adminMfaVerifySchema, adminEmailCodeSchema, adminTotpSchema, adminEnrollStartSchema,
 };

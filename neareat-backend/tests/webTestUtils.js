@@ -11,13 +11,54 @@
 
 const bcrypt = require('bcryptjs');
 
+function sameValue(a, b) {
+  if (a instanceof Date || b instanceof Date) {
+    return a != null && b != null && new Date(a).getTime() === new Date(b).getTime();
+  }
+  return a === b;
+}
+
+// Prisma `where` alt kümesi: eşitlik, `null`, `{ not }`, `{ lt }`, `{ has }`, `OR`, `NOT`.
 function matches(row, where = {}) {
-  return Object.entries(where).every(([k, v]) => row[k] === v);
+  return Object.entries(where).every(([k, v]) => {
+    if (k === 'OR') return v.some((w) => matches(row, w));
+    if (k === 'AND') return v.every((w) => matches(row, w));
+    if (k === 'NOT') return !matches(row, v);
+    if (v && typeof v === 'object' && !(v instanceof Date)) {
+      if ('not' in v) return !sameValue(row[k] ?? null, v.not);
+      if ('lt' in v) return row[k] !== null && row[k] !== undefined && row[k] < v.lt;
+      if ('gt' in v) return row[k] !== null && row[k] !== undefined && row[k] > v.gt;
+      if ('has' in v) return Array.isArray(row[k]) && row[k].includes(v.has);
+      return false;
+    }
+    if (v === null) return row[k] === null || row[k] === undefined;
+    return sameValue(row[k], v);
+  });
+}
+
+// Prisma `data` alt kümesi: düz değer ve `{ increment }`.
+function applyData(row, data) {
+  for (const [k, v] of Object.entries(data)) {
+    if (v && typeof v === 'object' && !(v instanceof Date) && !Array.isArray(v) && 'increment' in v) {
+      row[k] = (row[k] || 0) + v.increment;
+    } else {
+      row[k] = v;
+    }
+  }
+  return row;
+}
+
+function pick(row, select) {
+  if (!select) return { ...row };
+  const out = {};
+  for (const k of Object.keys(select)) if (select[k]) out[k] = row[k];
+  return out;
 }
 
 function createFakePrisma() {
   const users = new Map();
   const sessions = new Map();
+  const mfas = new Map(); // userId → AdminMfa satırı
 
   const user = {
     findUnique: jest.fn(async ({ where }) => {
@@ -56,15 +97,20 @@ function createFakePrisma() {
       return out;
     }),
     create: jest.fn(async ({ data }) => {
-      const s = { mfaVerifiedAt: null, revokedAt: null, createdAt: new Date(Date.now()), ...data };
+      const s = { mfaVerifiedAt: null, revokedAt: null, mfaFailedAttempts: 0, role: null, createdAt: new Date(Date.now()), ...data };
       sessions.set(s.id, s);
       return { ...s };
     }),
-    update: jest.fn(async ({ where, data }) => {
+    update: jest.fn(async ({ where, data, select }) => {
       const s = sessions.get(where.id);
       if (!s) throw new Error('session not found');
-      Object.assign(s, data);
-      return { ...s };
+      applyData(s, data);
+      return pick(s, select);
+    }),
+    updateMany: jest.fn(async ({ where, data }) => {
+      let count = 0;
+      for (const s of sessions.values()) if (matches(s, where)) { applyData(s, data); count += 1; }
+      return { count };
     }),
     deleteMany: jest.fn(async ({ where }) => {
       let count = 0;
@@ -75,13 +121,52 @@ function createFakePrisma() {
     }),
   };
 
+  // AdminMfa (#546): satırlar gerçekten saklanır; updateMany koşullu yazmayı (iyimser kilit,
+  // tekrar koruması) gerçek DB gibi uygular.
+  const adminMfa = {
+    findUnique: jest.fn(async ({ where, select }) => {
+      const row = mfas.get(where.userId);
+      return row ? pick(row, select) : null;
+    }),
+    create: jest.fn(async ({ data }) => {
+      if (mfas.has(data.userId)) throw Object.assign(new Error('Unique constraint'), { code: 'P2002' });
+      const row = {
+        id: `mfa-${mfas.size + 1}`, secretEnc: null, pendingSecretEnc: null, enrollPurpose: null,
+        enabledAt: null, lastUsedStep: null, recoveryCodeHashes: [], emailCodeHash: null,
+        emailCodeExpiresAt: null, emailCodeAttempts: 0, version: 0,
+        createdAt: new Date(Date.now()), updatedAt: new Date(Date.now()), ...data,
+      };
+      mfas.set(row.userId, row);
+      return { ...row };
+    }),
+    upsert: jest.fn(async ({ where, create, update }) => {
+      const row = mfas.get(where.userId);
+      if (row) { applyData(row, update); return { ...row }; }
+      return adminMfa.create({ data: create });
+    }),
+    updateMany: jest.fn(async ({ where, data }) => {
+      let count = 0;
+      for (const row of mfas.values()) {
+        if (matches(row, where)) { applyData(row, data); row.updatedAt = new Date(Date.now()); count += 1; }
+      }
+      return { count };
+    }),
+    deleteMany: jest.fn(async ({ where }) => {
+      let count = 0;
+      for (const [k, row] of mfas) if (matches(row, where)) { mfas.delete(k); count += 1; }
+      return { count };
+    }),
+  };
+
   const base = {
     user,
     webSession,
+    adminMfa,
     $queryRaw: jest.fn().mockResolvedValue([{ '?column?': 1 }]),
     $executeRaw: jest.fn().mockResolvedValue(1),
     __users: users,
     __sessions: sessions,
+    __mfas: mfas,
   };
   base.$transaction = jest.fn((arg) => (typeof arg === 'function' ? arg(proxy) : Promise.all(arg)));
 
