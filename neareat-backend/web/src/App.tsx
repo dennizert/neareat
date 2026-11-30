@@ -32,6 +32,8 @@ import AdminSecurityPage from './pages/admin/AdminSecurityPage';
 import MetricsPage from './pages/admin/MetricsPage';
 import LogsPage from './pages/admin/LogsPage';
 import ApprovalsPage from './pages/admin/ApprovalsPage';
+import UsersPage from './pages/admin/UsersPage';
+import ReportsPage from './pages/admin/ReportsPage';
 import AdminPlaceholderPage, { AdminNotFoundPage } from './pages/admin/AdminPlaceholderPage';
 
 export function AppRoutes() {
@@ -50,8 +52,8 @@ export function AppRoutes() {
       <Route path="/admin" element={<RequireAdmin><AdminShell /></RequireAdmin>}>
         <Route index element={<MetricsPage />} />
         <Route path="onaylar" element={<ApprovalsPage />} />
-        <Route path="kullanicilar" element={<AdminPlaceholderPage title="Kullanıcılar" />} />
-        <Route path="sikayetler" element={<AdminPlaceholderPage title="Şikâyetler" />} />
+        <Route path="kullanicilar" element={<UsersPage />} />
+        <Route path="sikayetler" element={<ReportsPage />} />
         <Route path="yorumlar" element={<AdminPlaceholderPage title="Yorumlar" />} />
         <Route path="yer-talepleri" element={<AdminPlaceholderPage title="Yer talepleri" />} />
         <Route path="loglar" element={<LogsPage />} />
