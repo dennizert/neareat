@@ -107,14 +107,15 @@ export function validateCampaignMessage(v: string): string | null {
 export interface FileRule { types: string[]; maxBytes: number; typeMessage: string; sizeMessage: string }
 
 /**
- * Vergi levhası (S1 varsayımı: Faz 1'de yalnızca JPG/PNG, ≤3,5 MB). Base64 ~%33 şişer:
- * 3,5 MB → ~4,7 MB, backend'in 5 MB JSON gövde sınırına diğer alanlarla birlikte sığar.
+ * Vergi levhası: JPG/PNG ve Faz 2'den itibaren PDF (#550/#553; backend içerikten doğrular).
+ * 5 MB: levha base64 olarak JSON gövdede gider (~%33 şişer → ~6,7 MB); backend kayıt ucunun
+ * gövde sınırı #558 ile 7 MB'a çıktı.
  */
 export const TAX_CERT_RULE: FileRule = {
-  types: ['image/jpeg', 'image/png'],
-  maxBytes: 3.5 * 1024 * 1024,
-  typeMessage: 'Bu dosya türü desteklenmiyor. JPG veya PNG yükleyin.',
-  sizeMessage: 'Dosya en fazla 3,5 MB olabilir.',
+  types: ['image/jpeg', 'image/png', 'application/pdf'],
+  maxBytes: 5 * 1024 * 1024,
+  typeMessage: 'Bu dosya türü desteklenmiyor. JPG, PNG veya PDF yükleyin.',
+  sizeMessage: 'Dosya en fazla 5 MB olabilir.',
 };
 
 /** Menü: backend `uploadMenuItem` izinli türleri ve 3 MB sınırı. */

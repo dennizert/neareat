@@ -14,6 +14,17 @@
  */
 import axios, { AxiosError, type AxiosRequestConfig, type InternalAxiosRequestConfig } from 'axios';
 import type { RestaurantSummary, WebSessionPayload } from '../types';
+import { recordActivity } from '../utils/sessionTimer';
+
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /**
+     * Yoklama isteği: sunucu tarafında oturumu uzatmayan uçlar (`NO_TOUCH_REQUESTS`) için
+     * işaretlenir; istemcideki boşta kalma sayacı da bu yanıtları etkinlik saymaz.
+     */
+    noTouch?: boolean;
+  }
+}
 
 export const API_BASE_URL = '/api';
 
@@ -41,11 +52,17 @@ const AUTH_FLOW_PATHS = [
   '/auth/reset-password',
   '/restaurant-account/register',
   '/auth/verify-email',
+  // Faz 2 admin girişi: 401 burada "hatalı kimlik" ya da "2FA oturumu silindi" demektir;
+  // ekran ele alır (5 hatalı denemede baştan giriş mesajı).
+  '/admin/login/web',
+  '/admin/login/web/mfa',
 ];
 
 /** Uzun süren çağrılar: 5 MB'lık başvuru gövdesi, AI rapor (backend bütçesi 60 sn). */
 export const LONG_TIMEOUT_MS = 60000;
 export const EMAIL_NOT_VERIFIED_CODE = 'EMAIL_NOT_VERIFIED';
+/** #547: çerezli admin isteği 2FA doğrulanmamış oturumla geldi. */
+export const MFA_REQUIRED_CODE = 'MFA_REQUIRED';
 
 const SAFE_METHODS = ['get', 'head', 'options'];
 
@@ -65,6 +82,8 @@ interface ApiHooks {
   onUnauthorized?: () => void;
   /** Herhangi bir istek `403 { code: 'EMAIL_NOT_VERIFIED' }` aldığında. */
   onEmailNotVerified?: () => void;
+  /** Herhangi bir istek `403 { code: 'MFA_REQUIRED' }` aldığında (admin → 2FA ekranı). */
+  onMfaRequired?: () => void;
 }
 let hooks: ApiHooks = {};
 export function configureApi(next: ApiHooks): void {
@@ -115,11 +134,16 @@ export function isCsrfError(status: number | undefined, body: unknown): boolean 
 }
 
 api.interceptors.response.use(
-  (res) => res,
+  (res) => {
+    if (!res.config?.noTouch) recordActivity();
+    return res;
+  },
   async (error: AxiosError) => {
     const config = error.config as RetriableConfig | undefined;
     const status = error.response?.status;
     const body = error.response?.data;
+    // Sunucuya ulaşan ve oturumu reddetmeyen (401 dışı) her istek oturumu uzatmıştır.
+    if (error.response && status !== 401 && !config?.noTouch) recordActivity();
 
     // 403 CSRF: oturum bilgisini BİR KEZ yeniden çek (token döner) ve isteği tekrarla.
     // Oturum öncesi uçlarda (giriş vb.) yeniden deneme yok: orada token zaten yok.
@@ -144,6 +168,10 @@ api.interceptors.response.use(
 
     if (status === 403 && body && typeof body === 'object' && (body as { code?: unknown }).code === EMAIL_NOT_VERIFIED_CODE) {
       hooks.onEmailNotVerified?.();
+    }
+
+    if (status === 403 && body && typeof body === 'object' && (body as { code?: unknown }).code === MFA_REQUIRED_CODE) {
+      hooks.onMfaRequired?.();
     }
 
     if (status === 401 && !isAuthFlowPath(config)) {
