@@ -131,6 +131,22 @@ npm run test:e2e:web
 # Kurulu Chrome ile: E2E_BROWSER_CHANNEL=chrome npm run test:e2e:web
 ```
 
+### Admin web yolculukları (#556)
+
+| Dosya | Senaryo | Tohum (fabrika / sahne) |
+|---|---|---|
+| `adminEnrollApprove.browser.js` | 1) 2FA'sız admin → şifre → e-posta kodu (yakalanan e-postadan) → QR + elle anahtar → ilk TOTP → 10 kurtarma kodu ("kaydettim") → PDF levhalı başvuruyu inceler (gömülü görüntüleyici, ham uç başlıkları) → onaylar (deneme aboneliği) → kullanıcıyı askıya alır → çıkış. 3) Şifre adımı geçilmiş ama 2FA'sız oturumla `/api/admin/stats`, `/api/logs`, `/webhooks/google-play/last` → 403 `MFA_REQUIRED`; restoran oturumu `/panel/admin` → `/panel` | `createAdmin`, `createUser`, `createRestaurant`; PDF başvuru gerçek `POST /api/restaurant-account/register` ucundan (testte üretilen geçerli PDF) |
+| `adminRecovery.browser.js` | 2) Kurtarma koduyla giriş (küçük harfle) → kalan 9 → çıkış → aynı kod reddedilir, oturum 2FA'sız kalır | `createAdmin` + `enrollAdminViaApi` (kayıt API'yle; konusu olan giriş tarayıcıda) |
+| `adminIdle.browser.js` | 4) `WEB_SESSION_ADMIN_IDLE_MINUTES=0.1` (6 sn): rozet yoklaması oturumu uzatmaz, süre dolunca sonraki tıklama → giriş ekranı + "Oturumunuz sona erdi." + `donus` | aynı |
+
+Kurallar:
+- **TOTP testte üretilir** (`adminHelpers.totp`, RFC 6238 — uygulamanın `utils/totp.js`'i bilerek kullanılmaz); sabit kod, saat dondurma ya da doğrulamayı atlatan kapı yok. Tekrar koruması nedeniyle aynı hesapla ikinci TOTP girişinde bir sonraki adımın kodu girilir (sunucu ±1 adım kabul eder).
+- **`MFA_ENCRYPTION_KEY`** `setup/env.js`'te test değeriyle verilir (yoksa 2FA uçları 503).
+- **Hız limiti:** `/api/admin/login*` (şifre + bütün 2FA uçları) IP başına 15 dk'da 10 istek; dosya başına ≤8 istek olacak şekilde bölündü. Yeni admin senaryosu eklerken bu bütçeyi sayın (bkz. #561).
+- Her dosya kendi portunu kullanır (`E2E_ADMIN_WEB_PORT` 3918, `E2E_ADMIN_RECOVERY_PORT` 3919, `E2E_ADMIN_IDLE_PORT` 3920).
+- Toast bölgesi birincil düğmelerin üstüne binebiliyor; tıklamadan önce `waitForToastsGone(page)`.
+- Onay modalında ilk "Onayla" tıklaması şu an onay adımını atlıyor (#560); yolculuk sonucu (APPROVED) iki davranışta da doğrular. #560 kapanınca onay adımı kapı yapılmalı.
+
 Bilinen: koşu sonunda Jest "did not exit one second after the test run" uyarısı verebilir;
 süreç ~1-2 sn içinde 0 koduyla kapanır (`--detectOpenHandles` açık handle göstermiyor).
 

@@ -26,6 +26,10 @@ process.env.FIREBASE_CLIENT_EMAIL = process.env.FIREBASE_CLIENT_EMAIL || 'e2e@te
 process.env.FIREBASE_PRIVATE_KEY = process.env.FIREBASE_PRIVATE_KEY
   || '-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg==\n-----END PRIVATE KEY-----\n';
 process.env.APP_BASE_URL = process.env.APP_BASE_URL || 'http://localhost:3000';
+// Admin 2FA sırrı şifreleme anahtarı (#546) — yalnızca test; 32 baytlık sabit bir değer.
+// Tanımsızsa 2FA uçları 503 döner ve admin web yolculukları (#556) koşamaz.
+process.env.MFA_ENCRYPTION_KEY = process.env.MFA_ENCRYPTION_KEY
+  || Buffer.alloc(32, 'e2e-admin-mfa-key').toString('base64');
 
 // Redis KASITLI olarak yapılandırılmadı: uygulama Redis'siz fail-open davranır ve
 // E2E bu yolu kullanır. Ölçüldü — mevcut yolculuklar Redis'e HİÇ yazmıyor (koşu öncesi
