@@ -92,6 +92,7 @@ model User {
   placeViews              PlaceView[]
   analyticsEvents         AnalyticsEvent[]
   webSessions             WebSession[]
+  adminMfa                AdminMfa?
 
   @@map("users")
 }
@@ -1003,8 +1004,14 @@ model WebSession {
   idleExpiresAt     DateTime  @map("idle_expires_at")
   // Mutlak bitiş: oturum açılışında sabitlenir, hiç uzamaz.
   absoluteExpiresAt DateTime  @map("absolute_expires_at")
-  // Faz 2 (admin 2FA) için ayrıldı; Faz 1'de hep null.
+  // Admin oturumunda 2FA'nın doğrulandığı an (#547/#548). null → admin uçları çerezle kapalı.
   mfaVerifiedAt     DateTime? @map("mfa_verified_at")
+  // Oturum açılırken sabitlenen rol (#547). Kullanıcının rolü sonradan değişirse oturum
+  // geçersizdir. null = Faz 1 satırı (yalnızca RESTAURANT açılabiliyordu).
+  role              UserRole?
+  // Bu oturumdaki ardışık hatalı 2FA denemesi (#548): 5'te oturum silinir. DB'de tutulur ki
+  // Redis kesintisinde sınır kalkmasın.
+  mfaFailedAttempts Int       @default(0) @map("mfa_failed_attempts")
   revokedAt         DateTime? @map("revoked_at")
   lastSeenAt        DateTime  @default(now()) @map("last_seen_at")
   createdAt         DateTime  @default(now()) @map("created_at")
@@ -1015,4 +1022,35 @@ model WebSession {
   @@index([userId])
   @@index([absoluteExpiresAt])
   @@map("web_sessions")
+}
+
+// Admin TOTP 2FA kaydı (issue #546, ADR-001 #9, §5). Kullanıcı başına tek satır; `User`
+// tablosuna kolon EKLENMEZ (S21-1 sanitizeUser blocklist riski doğmasın).
+model AdminMfa {
+  id                 String    @id @default(uuid())
+  userId             String    @unique @map("user_id")
+  // Etkin sır — AES-256-GCM ile şifreli (utils/mfaCrypto). Düz metin sır DB'de hiç bulunmaz.
+  secretEnc          String?   @map("secret_enc")
+  // Kayıt/yeniden kurulum sırasında üretilmiş, henüz ilk TOTP ile doğrulanmamış sır.
+  pendingSecretEnc   String?   @map("pending_secret_enc")
+  // ENROLL (ilk kayıt) | REENROLL (oturum içi yeniden kurulum).
+  enrollPurpose      String?   @map("enroll_purpose")
+  enabledAt          DateTime? @map("enabled_at")
+  // Son kabul edilen TOTP adımı: bu adım ve öncesi yeniden kabul edilmez (tekrar koruması).
+  lastUsedStep       Int?      @map("last_used_step")
+  // Kurtarma kodlarının HMAC'leri (utils/recoveryCodes); kullanılan kod diziden çıkar.
+  recoveryCodeHashes String[]  @default([]) @map("recovery_code_hashes")
+  // Kayıt e-posta kodu (6 hane, 10 dk, en çok 5 deneme) — yalnızca HMAC'i.
+  emailCodeHash      String?   @map("email_code_hash")
+  emailCodeExpiresAt DateTime? @map("email_code_expires_at")
+  emailCodeAttempts  Int       @default(0) @map("email_code_attempts")
+  // İyimser kilit: eşzamanlı iki yazma (ör. aynı anda iki kurtarma kodu) birbirini ezmesin.
+  version            Int       @default(0)
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  // Cascade: hesap silindiğinde (KVKK) 2FA kaydı da gider.
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("admin_mfa")
 }

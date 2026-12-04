@@ -30,6 +30,7 @@ const { createNotification } = require('./notificationService');
 const { cacheGet, cacheSet, cacheDel } = require('./redis');
 const { logSecurityEvent, EVENTS } = require('../middleware/securityLogger');
 const { snapshot, evaluateAlarms } = require('./metrics'); // S16-2
+const { decodeStoredCertificate, detectStoredCertificateType, EXTENSIONS } = require('../utils/fileSignature'); // #550
 
 // Admin login brute-force koruması (S12-6): IP+e-posta başına başarısız deneme
 // sayacı. Eşik aşılınca o IP+e-posta geçici kilitlenir. IP'yi de anahtara katarak
@@ -102,18 +103,9 @@ async function adminLogin({ email, password }, context) {
   return { token, user: { id: user.id, email: user.email, role: user.role, displayName: user.displayName } };
 }
 
-async function seedAdmin({ email, password, displayName }) {
-  if (!email || !password || !displayName) throw new HttpError(400, { error: 'Tüm alanlar gerekli' });
-
-  const existing = await prisma.user.findFirst({ where: { role: 'ADMIN' } });
-  if (existing) throw new HttpError(409, { error: 'Admin hesabı zaten mevcut' });
-
-  const passwordHash = await bcrypt.hash(password, 12);
-  return prisma.user.create({
-    data: { email: email.toLowerCase(), displayName, passwordHash, authProvider: 'email', role: 'ADMIN' },
-    select: { id: true, email: true, displayName: true, role: true },
-  });
-}
+// `seedAdmin` / `POST /api/admin/seed` KALDIRILDI (Faz 2 kararı, #549): internete açık,
+// kimlik doğrulamasız bir "admin yarat" ucu yerine sunucu kabuğundan çalışan
+// `npm run admin:create` komutu (scripts/admin-create.js).
 
 // ─── Restoran başvuruları ────────────────────────────────────────────────────
 
@@ -144,9 +136,14 @@ async function getRestaurantDetail(id) {
   });
   if (!profile) throw new HttpError(404, { error: 'Bulunamadı' });
 
-  // Vergi levhası verisi listede GÖNDERİLMEZ — yalnızca varlık bayrağı.
+  // Vergi levhası verisi listede GÖNDERİLMEZ — yalnızca varlık bayrağı ve (#550) içerikten
+  // tespit edilen tür (eski/türsüz kayıtlar dahil; tanınmazsa null).
   const { taxCertificateData, ...rest } = profile;
-  return { ...rest, hasTaxCertificate: !!taxCertificateData };
+  return {
+    ...rest,
+    hasTaxCertificate: !!taxCertificateData,
+    taxCertificateType: taxCertificateData ? detectStoredCertificateType(taxCertificateData) : null,
+  };
 }
 
 async function getTaxCertificate(id) {
@@ -158,6 +155,27 @@ async function getTaxCertificate(id) {
     throw new HttpError(404, { error: 'Vergi levhası bulunamadı' });
   }
   return { data: profile.taxCertificateData };
+}
+
+/**
+ * Levhayı HAM dosya olarak döner (#550, web admin görüntüleyici). Tür beyandan değil içerikten.
+ * @returns {Promise<{ buffer: Buffer, type: string, fileName: string }>}
+ */
+async function getTaxCertificateFile(id) {
+  const profile = await prisma.restaurantProfile.findUnique({
+    where: { id },
+    select: { taxCertificateData: true, taxNumber: true, businessName: true },
+  });
+  if (!profile || !profile.taxCertificateData) {
+    throw new HttpError(404, { error: 'Vergi levhası bulunamadı' });
+  }
+  const decoded = decodeStoredCertificate(profile.taxCertificateData);
+  if (!decoded) throw new HttpError(404, { error: 'Vergi levhası bulunamadı' });
+  // Tür tanınmıyorsa (çok eski/bozuk kayıt) yalnızca indirilebilir ikili dosya olarak verilir.
+  const type = decoded.type || 'application/octet-stream';
+  const ext = EXTENSIONS[decoded.type] || 'bin';
+  const base = `vergi-levhasi-${profile.businessName || profile.taxNumber || id}`;
+  return { buffer: decoded.buffer, type, fileName: `${base}.${ext}` };
 }
 
 async function approveRestaurant(adminId, id) {
@@ -223,8 +241,9 @@ async function getPlatformStats() {
 async function getUsers({ search = '', page = '1', limit = '30', role = 'USER' }) {
   const skip = (parseInt(page) - 1) * parseInt(limit);
 
+  // `role=ALL` → rol filtresi yok (web admin "tümü" seçeneği). Varsayılan USER (mobil davranışı).
   const where = {
-    role,
+    ...(role === 'ALL' ? {} : { role }),
     ...(search ? {
       OR: [
         { email: { contains: search, mode: 'insensitive' } },
@@ -254,6 +273,18 @@ async function getUsers({ search = '', page = '1', limit = '30', role = 'USER' }
 async function suspendUser(adminId, id) {
   // Adminin kendini kilitlemesini engelle.
   if (id === adminId) throw new HttpError(400, { error: 'Kendi hesabınızı askıya alamazsınız' });
+
+  // #549 (V4): son etkin admin askıya alınamaz — panel tamamen kilitlenirdi. Hedef admin
+  // değilse ek sorgu yapılmaz; yanıt gövdesi değişmez.
+  const targetAdmin = await prisma.user.findFirst({ where: { id, role: 'ADMIN' }, select: { id: true } });
+  if (targetAdmin) {
+    const otherActiveAdmins = await prisma.user.count({
+      where: { role: 'ADMIN', isSuspended: false, id: { not: id } },
+    });
+    if (!otherActiveAdmins) {
+      throw new HttpError(400, { error: 'Son etkin yönetici hesabı askıya alınamaz.' });
+    }
+  }
 
   const user = await prisma.user.update({
     where: { id },
@@ -387,6 +418,64 @@ async function triggerNotificationCleanup() {
   return { deleted, body: { message: 'Bildirim temizliği tamamlandı.', deleted } };
 }
 
+// ─── Abonelikler (#549 — ADR §3 iskeleti; Faz 3'te iyzico alanlarıyla dolar) ──────
+
+const SUBSCRIPTION_STATUSES = ['active', 'trial', 'cancelled', 'expired'];
+const SUBSCRIPTION_PAGE_SIZE = 20;
+
+/**
+ * @param {{ page?: string, status?: string }} query
+ * @returns {Promise<{ items: object[], total: number, page: number }>}
+ */
+async function listSubscriptions({ page = '1', status } = {}) {
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  if (status !== undefined && status !== '' && !SUBSCRIPTION_STATUSES.includes(status)) {
+    throw new HttpError(400, { error: `Geçersiz durum. ${SUBSCRIPTION_STATUSES.join(' | ')} olmalı.` });
+  }
+  const where = {
+    user: { role: 'RESTAURANT' },
+    ...(status ? { status } : {}),
+  };
+  const [rows, total] = await Promise.all([
+    prisma.subscription.findMany({
+      where,
+      select: {
+        id: true, status: true, expiresAt: true, startedAt: true, storeTransactionId: true,
+        user: { select: { id: true, email: true, restaurantProfile: { select: { id: true, businessName: true } } } },
+      },
+      orderBy: { expiresAt: 'desc' },
+      skip: (pageNum - 1) * SUBSCRIPTION_PAGE_SIZE,
+      take: SUBSCRIPTION_PAGE_SIZE,
+    }),
+    prisma.subscription.count({ where }),
+  ]);
+  // Kart/ödeme token'ı alanı YOK; storeTransactionId yalnızca sağlayıcıyı türetmek için okunur.
+  const items = (rows || []).map((r) => ({
+    id: r.id,
+    restaurantId: r.user?.restaurantProfile?.id ?? null,
+    restaurantName: r.user?.restaurantProfile?.businessName ?? null,
+    ownerEmail: r.user?.email ?? null,
+    provider: r.storeTransactionId ? 'GOOGLE_PLAY' : 'INTERNAL',
+    status: r.status,
+    startedAt: r.startedAt,
+    expiresAt: r.expiresAt,
+  }));
+  return { items, total: total || 0, page: pageNum };
+}
+
+/**
+ * Web admin menü rozetleri (#547). Panel bunu periyodik YOKLAR → oturumu uzatmaz
+ * (`middleware/webSession` NO_TOUCH_REQUESTS).
+ */
+async function getBadgeCounts() {
+  const [pendingRestaurants, pendingReports, pendingPlaceRequests] = await Promise.all([
+    prisma.restaurantProfile.count({ where: { status: 'PENDING' } }),
+    prisma.userReport.count({ where: { status: 'PENDING' } }),
+    prisma.placeRequest.count({ where: { status: 'PENDING' } }),
+  ]);
+  return { pendingRestaurants, pendingReports, pendingPlaceRequests };
+}
+
 // ─── Metrikler (S16-2) ───────────────────────────────────────────────────────
 
 async function getMetrics() {
@@ -403,8 +492,9 @@ async function getMetrics() {
 }
 
 module.exports = {
-  adminLogin, seedAdmin,
-  getPendingRestaurants, getRestaurantDetail, getTaxCertificate,
+  adminLogin,
+  getPendingRestaurants, getRestaurantDetail, getTaxCertificate, getTaxCertificateFile,
+  listSubscriptions, getBadgeCounts, SUBSCRIPTION_STATUSES,
   approveRestaurant, rejectRestaurant,
   getPlatformStats,
   getUsers, suspendUser, unsuspendUser,

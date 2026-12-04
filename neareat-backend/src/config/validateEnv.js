@@ -9,6 +9,7 @@
 // assertEnvOrExit(env) ise sonucu loglar ve prod'da hata varsa exit(1) yapar.
 
 const { isValidOrigin } = require('./webOrigin');
+const { parseKey: parseMfaKey } = require('../utils/mfaCrypto');
 
 const MIN_SECRET_LENGTH = 32;
 
@@ -120,6 +121,38 @@ function validateWebPanelEnv(env = process.env) {
 }
 
 /**
+ * Admin 2FA sır şifreleme anahtarı (#546; Faz 1 V6 ertelemesi). `validateEnv`'den AYRI (mevcut
+ * testlerin "tam üretim yapılandırması" sözleşmesi değişmesin diye, `validateWebPanelEnv` ile
+ * aynı gerekçe).
+ *
+ * Üretimde `MFA_ENCRYPTION_KEY` yoksa ya da 32 bayta çözülemiyorsa açılış DURUR (fail-closed):
+ * anahtarsız bir sunucu admin 2FA sırlarını ne saklayabilir ne doğrulayabilir. Mesaj değişkenin
+ * ADINI söyler, değerini asla yazmaz. Geliştirme/testte yalnızca uyarı; 2FA uçları o zaman
+ * 503 `MFA_NOT_CONFIGURED` döner (sessizce şifresiz saklama yok).
+ *
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {{ errors: string[], warnings: string[] }}
+ */
+function validateMfaEnv(env = process.env) {
+  const errors = [];
+  const warnings = [];
+  const isProduction = env.NODE_ENV === 'production';
+  const value = env.MFA_ENCRYPTION_KEY;
+
+  let msg = null;
+  if (!isPresent(value)) {
+    msg = 'MFA_ENCRYPTION_KEY tanımlı değil — admin iki adımlı doğrulaması (2FA) çalışmaz.';
+  } else if (!parseMfaKey(value)) {
+    msg = 'MFA_ENCRYPTION_KEY geçersiz — 32 bayta çözülen base64 (`openssl rand -base64 32`) ya da 64 karakter hex olmalı.';
+  }
+  if (msg) {
+    if (isProduction) errors.push(`${msg} Üretimde zorunlu.`);
+    else warnings.push(msg);
+  }
+  return { errors, warnings };
+}
+
+/**
  * validateEnv sonucunu loglar; üretimde hata varsa süreci sonlandırır (fail-closed).
  * Test ortamında (NODE_ENV=test) çağrılmaz — bkz. app.js.
  * @param {NodeJS.ProcessEnv} env
@@ -127,8 +160,9 @@ function validateWebPanelEnv(env = process.env) {
 function assertEnvOrExit(env = process.env) {
   const base = validateEnv(env);
   const web = validateWebPanelEnv(env);
-  const errors = [...base.errors, ...web.errors];
-  const warnings = [...base.warnings, ...web.warnings];
+  const mfa = validateMfaEnv(env);
+  const errors = [...base.errors, ...web.errors, ...mfa.errors];
+  const warnings = [...base.warnings, ...web.warnings, ...mfa.warnings];
 
   for (const w of warnings) console.warn('[ENV][warn]', w);
 
@@ -142,6 +176,7 @@ function assertEnvOrExit(env = process.env) {
 module.exports = {
   validateEnv,
   validateWebPanelEnv,
+  validateMfaEnv,
   assertEnvOrExit,
   MIN_SECRET_LENGTH,
   REQUIRED_IN_PRODUCTION,

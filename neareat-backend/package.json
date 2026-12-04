@@ -20,7 +20,9 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test:e2e": "jest --config jest.e2e.config.js --runInBand",
-    "test:e2e:web": "jest --config jest.e2e-web.config.js --runInBand"
+    "test:e2e:web": "jest --config jest.e2e-web.config.js --runInBand",
+    "admin:create": "node scripts/admin-create.js",
+    "admin:mfa-reset": "node scripts/admin-mfa-reset.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.97.1",

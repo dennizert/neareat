@@ -7,7 +7,7 @@
  * taşır; DB'de (`web_sessions`) yalnızca o kimliğin HMAC'i durur. Mobilin 7 günlük JWT'sinin
  * aksine bu oturum sunucu tarafında İPTAL EDİLEBİLİR (çıkış, şifre sıfırlama, askıya alma).
  *
- * Süreler (restoran, Faz 1): 72 saat boşta / 14 gün mutlak. Boşta kalma sayacı
+ * Süreler: restoran 72 saat boşta / 14 gün mutlak; admin (#547) 30 dk / 8 saat. Boşta kalma sayacı
  * (`idleExpiresAt`) ve `lastSeenAt` her istekte DEĞİL, en çok 5 dakikada bir yazılır —
  * her panel isteğine bir UPDATE eklemek DB'ye gereksiz yazma yükü bindirirdi. Bedeli:
  * boşta kalma süresi ±5 dk hassasiyetle işler.
@@ -26,9 +26,12 @@ const { logSecurityEvent, EVENTS } = require('../middleware/securityLogger');
 
 const WEB_SESSION_COOKIE = '__Host-eatlas_sid';
 
-// Faz 1'de web oturumu yalnızca restoran rolüne açılır. Faz 2 ADMIN'i 2FA ile ekler; o
-// zamana kadar başka rolde bir oturum satırı (ör. rolü sonradan değişen hesap) geçersizdir.
-const WEB_SESSION_ROLES = Object.freeze(['RESTAURANT']);
+// Web oturumu açabilen roller. Faz 1: RESTAURANT; Faz 2 (#547): ADMIN (2FA kapısıyla —
+// middleware/adminGate.js). USER asla. Hangi GİRİŞ ucunun hangi rolü kabul ettiği ayrıca
+// denetlenir (restoran girişi admin'i, admin girişi restoranı reddeder).
+const WEB_SESSION_ROLES = Object.freeze(['RESTAURANT', 'ADMIN']);
+// Faz 1 satırlarında `role` kolonu yoktu; o satırlar yalnızca RESTAURANT olabilirdi.
+const DEFAULT_SESSION_ROLE = 'RESTAURANT';
 
 const TOUCH_INTERVAL_MS = 5 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -39,12 +42,37 @@ function readPositiveNumber(name, fallback) {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
-/** @returns {{ idleMs: number, absoluteMs: number }} */
-function getSessionDurations() {
+/**
+ * Rol bazlı süreler. Restoran (Faz 1): 72 sa boşta / 14 gün mutlak. Admin (#547, ADR #4):
+ * 30 dk boşta / 8 sa mutlak — `WEB_SESSION_ADMIN_IDLE_MINUTES`, `WEB_SESSION_ADMIN_ABSOLUTE_HOURS`.
+ * @param {string} [role]
+ * @returns {{ idleMs: number, absoluteMs: number }}
+ */
+function getSessionDurations(role = DEFAULT_SESSION_ROLE) {
+  if (role === 'ADMIN') {
+    return {
+      idleMs: readPositiveNumber('WEB_SESSION_ADMIN_IDLE_MINUTES', 30) * 60 * 1000,
+      absoluteMs: readPositiveNumber('WEB_SESSION_ADMIN_ABSOLUTE_HOURS', 8) * HOUR_MS,
+    };
+  }
   return {
     idleMs: readPositiveNumber('WEB_SESSION_IDLE_HOURS', 72) * HOUR_MS,
     absoluteMs: readPositiveNumber('WEB_SESSION_ABSOLUTE_DAYS', 14) * 24 * HOUR_MS,
   };
+}
+
+/**
+ * `lastSeenAt` yazma aralığı: en çok 5 dk, ama boşta kalma süresinin 1/30'undan uzun değil.
+ * Restoranda (72 sa) 5 dk kalır; admin'de (30 dk) 1 dk olur → boşta kalma süresi, yazma
+ * aralığı yüzünden en çok 1 dk erken dolar (5 dk'lık aralık 30 dk'lık sürenin 1/6'sını yerdi).
+ */
+function touchIntervalFor(role) {
+  return Math.min(TOUCH_INTERVAL_MS, Math.floor(getSessionDurations(role).idleMs / 30));
+}
+
+/** Satırın rolü — Faz 1 satırlarında null → RESTAURANT. */
+function sessionRole(session) {
+  return (session && session.role) || DEFAULT_SESSION_ROLE;
 }
 
 function now() {
@@ -81,31 +109,59 @@ function isSessionLive(session, at) {
  * fixation koruması).
  *
  * @param {string} userId
- * @param {{ previousRawId?: string|null }} [opts]
+ * @param {{ previousRawId?: string|null, role?: string, mfaVerifiedAt?: Date|null,
+ *   absoluteExpiresAt?: Date|null }} [opts] `role` oturuma sabitlenir (varsayılan RESTAURANT);
+ *   `absoluteExpiresAt` verilirse (kimlik yenileme) mutlak bitiş UZAMAZ.
  * @returns {Promise<{ rawId: string, csrfToken: string, maxAgeSeconds: number }>}
  */
-async function createWebSession(userId, { previousRawId = null } = {}) {
+async function createWebSession(userId, {
+  previousRawId = null, role = DEFAULT_SESSION_ROLE, mfaVerifiedAt = null, absoluteExpiresAt = null,
+} = {}) {
   if (isUsableRawId(previousRawId)) {
     await prisma.webSession.deleteMany({ where: { id: sessionKey(previousRawId) } });
   }
 
-  const { idleMs, absoluteMs } = getSessionDurations();
+  const { idleMs, absoluteMs } = getSessionDurations(role);
   const at = now();
   const rawId = randomToken();
   const csrfToken = randomToken();
+  const absoluteAt = absoluteExpiresAt
+    ? new Date(absoluteExpiresAt)
+    : new Date(at.getTime() + absoluteMs);
 
   await prisma.webSession.create({
     data: {
       id: sessionKey(rawId),
       userId,
+      role,
       csrfSecret: csrfToken,
-      idleExpiresAt: new Date(at.getTime() + Math.min(idleMs, absoluteMs)),
-      absoluteExpiresAt: new Date(at.getTime() + absoluteMs),
+      idleExpiresAt: new Date(Math.min(at.getTime() + idleMs, absoluteAt.getTime())),
+      absoluteExpiresAt: absoluteAt,
       lastSeenAt: at,
+      ...(mfaVerifiedAt ? { mfaVerifiedAt } : {}),
     },
   });
 
-  return { rawId, csrfToken, maxAgeSeconds: Math.floor(absoluteMs / 1000) };
+  const maxAgeSeconds = Math.max(0, Math.floor((absoluteAt.getTime() - at.getTime()) / 1000));
+  return { rawId, csrfToken, maxAgeSeconds };
+}
+
+/**
+ * Oturum kimliğini YENİLER (#548: 2FA doğrulaması ve etkinleştirmesi — session fixation).
+ * Eski satır silinir, yeni satır aynı kullanıcı/rol ve AYNI mutlak bitişle açılır; CSRF
+ * token'ı da yenilenir (istemci `GET /api/auth/web/session` ile yenisini okur).
+ *
+ * @param {string} previousRawId
+ * @param {object} session çözülmüş mevcut oturum satırı
+ * @param {{ mfaVerifiedAt?: Date|null }} [opts]
+ */
+async function rotateWebSession(previousRawId, session, { mfaVerifiedAt = session.mfaVerifiedAt || null } = {}) {
+  return createWebSession(session.userId, {
+    previousRawId,
+    role: sessionRole(session),
+    mfaVerifiedAt,
+    absoluteExpiresAt: session.absoluteExpiresAt,
+  });
 }
 
 /**
@@ -125,15 +181,20 @@ async function resolveWebSession(rawId, { touch = true } = {}) {
   if (!row) return null;
 
   const at = now();
-  if (!isSessionLive(row, at) || !row.user || !WEB_SESSION_ROLES.includes(row.user.role)) {
+  // Rol iki kez denetlenir: web oturumu açabilen bir rol mü VE oturum açılırkenki rolle aynı mı
+  // (#547: rolü sonradan değişen hesabın — ör. RESTAURANT→ADMIN — oturumu geçersizdir; aksi
+  // halde 72 saatlik restoran oturumu admin oturumuna dönüşürdü).
+  if (!isSessionLive(row, at) || !row.user || !WEB_SESSION_ROLES.includes(row.user.role)
+    || row.user.role !== sessionRole(row)) {
     await prisma.webSession.deleteMany({ where: { id } }).catch(() => {});
     return null;
   }
 
   const { user, ...session } = row;
+  const role = sessionRole(session);
 
-  if (touch && at.getTime() - new Date(session.lastSeenAt).getTime() >= TOUCH_INTERVAL_MS) {
-    const { idleMs } = getSessionDurations();
+  if (touch && at.getTime() - new Date(session.lastSeenAt).getTime() >= touchIntervalFor(role)) {
+    const { idleMs } = getSessionDurations(role);
     const idleExpiresAt = new Date(Math.min(
       at.getTime() + idleMs,
       new Date(session.absoluteExpiresAt).getTime(),
@@ -178,6 +239,37 @@ async function revokeAllWebSessions(userId, reason) {
 }
 
 /**
+ * Kullanıcının, verilen (mevcut) oturum DIŞINDAKİ bütün web oturumlarını siler (#548: 2FA
+ * yeniden kurulumu). Hata fırlatmaz; `revokeAllWebSessions` ile aynı sözleşme.
+ * @returns {Promise<number|null>}
+ */
+async function revokeOtherWebSessions(userId, keepRawId, reason) {
+  try {
+    const keepId = isUsableRawId(keepRawId) ? sessionKey(keepRawId) : null;
+    const where = keepId ? { userId, NOT: { id: keepId } } : { userId };
+    const { count } = await prisma.webSession.deleteMany({ where });
+    return count;
+  } catch (err) {
+    logger.error('[webSession] Diğer oturumlar iptal edilemedi', { userId, reason, error: err.message });
+    logSecurityEvent(EVENTS.WEB_SESSION_REVOKE_FAILED, { userId, reason });
+    return null;
+  }
+}
+
+/**
+ * Oturumdaki hatalı 2FA sayacını atomik olarak artırır (#548).
+ * @returns {Promise<number>} yeni sayı
+ */
+async function incrementMfaFailures(rawId) {
+  const row = await prisma.webSession.update({
+    where: { id: sessionKey(rawId) },
+    data: { mfaFailedAttempts: { increment: 1 } },
+    select: { mfaFailedAttempts: true },
+  });
+  return row.mfaFailedAttempts;
+}
+
+/**
  * CSRF token karşılaştırması — sabit zamanlı. İki tarafın SHA-256 özeti karşılaştırılır:
  * `timingSafeEqual` eşit uzunluk ister ve uzunluk farkı da sızmamalı.
  */
@@ -193,13 +285,19 @@ function csrfTokenMatches(session, provided) {
 module.exports = {
   WEB_SESSION_COOKIE,
   WEB_SESSION_ROLES,
+  DEFAULT_SESSION_ROLE,
   TOUCH_INTERVAL_MS,
   getSessionDurations,
+  touchIntervalFor,
+  sessionRole,
   sessionKey,
   isSessionLive,
   createWebSession,
+  rotateWebSession,
   resolveWebSession,
   revokeWebSession,
   revokeAllWebSessions,
+  revokeOtherWebSessions,
+  incrementMfaFailures,
   csrfTokenMatches,
 };

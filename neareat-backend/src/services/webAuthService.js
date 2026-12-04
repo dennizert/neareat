@@ -18,7 +18,7 @@ const prisma = require('../utils/prisma');
 const { HttpError } = require('../utils/httpError');
 const { verifyGoogleIdToken } = require('./googleAuth');
 const { linkGoogleToExistingAccount } = require('./googleAccountLink');
-const { createWebSession, WEB_SESSION_ROLES } = require('./webSessionService');
+const { createWebSession } = require('./webSessionService');
 const { logSecurityEvent, EVENTS } = require('../middleware/securityLogger');
 const {
   isLoginLocked, registerLoginFailure, clearLoginFailures, LOCKED_BODY,
@@ -34,8 +34,13 @@ const GOOGLE_REJECTED = Object.freeze({ error: 'Bu Google hesabıyla restoran pa
 const GOOGLE_INVALID = Object.freeze({ error: 'Google ile giriş doğrulanamadı. Lütfen tekrar deneyin.' });
 const SUSPENDED = Object.freeze({ error: 'Hesabınız askıya alınmıştır.' });
 
+// Bu uç (restoran girişi) yalnızca RESTAURANT oturumu açar. ADMIN de web oturumu açabilir
+// (#547) ama YALNIZCA kendi ucundan (`/api/admin/login/web`, 2FA'lı) — burada yanlış şifreyle
+// aynı genel yanıtı alır (rol sızmaz).
+const RESTAURANT_LOGIN_ROLES = Object.freeze(['RESTAURANT']);
+
 function canOpenWebSession(user) {
-  return !!user && WEB_SESSION_ROLES.includes(user.role);
+  return !!user && RESTAURANT_LOGIN_ROLES.includes(user.role);
 }
 
 function logFailure(ctx, reason) {

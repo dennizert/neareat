@@ -52,6 +52,9 @@ function requestSignature(req) {
 // bırakılmış bir sekme oturumu hiç düşürmez.
 const NO_TOUCH_REQUESTS = Object.freeze([
   'GET /api/notifications/unread-count',
+  // #547: web admin menü rozetleri (bekleyen başvuru/şikâyet/yer talebi) — 30 dk'lık admin
+  // boşta kalma süresini yoklama uzatmamalı.
+  'GET /api/admin/badge-counts',
 ]);
 
 /** Saf karar: bu istek oturumun boşta kalma süresini uzatmalı mı? */

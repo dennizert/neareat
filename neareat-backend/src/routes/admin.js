@@ -1,77 +1,91 @@
 const express = require('express');
 const router = express.Router();
 const authenticate = require('../middleware/auth');
+const validate = require('../middleware/validate');
 const { requireAdmin } = require('../middleware/roles');
-const { logSecurityEvent, EVENTS } = require('../middleware/securityLogger');
+const { requireAdminMfa, adminWebOnlyGuard } = require('../middleware/adminGate');
+const { requireWebOrigin, requireWebSession } = require('../middleware/webSession');
 const {
-  adminLogin, getPendingRestaurants, getRestaurantDetail, getTaxCertificate,
+  loginEmailSchema, adminMfaVerifySchema, adminEmailCodeSchema, adminTotpSchema, adminEnrollStartSchema,
+} = require('../validation/schemas');
+const {
+  adminLogin, getPendingRestaurants, getRestaurantDetail, getTaxCertificate, getTaxCertificateFile,
   approveRestaurant, rejectRestaurant, getPlatformStats,
   getUsers, suspendUser, unsuspendUser,
-  deleteReview, getFlaggedReviews, seedAdmin,
+  deleteReview, getFlaggedReviews, listSubscriptions, getBadgeCounts,
   getReports, handleReport, triggerFriendSuggestions, triggerNotificationCleanup, triggerSeasonReset,
   getMetrics,
 } = require('../controllers/adminController');
+const web = require('../controllers/adminWebAuthController');
 const { listRequests, reviewRequest } = require('../controllers/placeRequestController');
 const { getSummary: getAnalyticsSummary } = require('../controllers/analyticsController');
 
-// One-time seed — ADMIN_SEED_SECRET env var ile korunur
-router.post('/seed', (req, res, next) => {
-  const secret = process.env.ADMIN_SEED_SECRET;
-  if (!secret) {
-    logSecurityEvent(EVENTS.SEED_BLOCKED, {
-      ip: req.ip,
-      requestId: req.id,
-      reason: 'ADMIN_SEED_SECRET env var tanımlı değil',
-    });
-    return res.status(503).json({ error: 'Seed devre dışı' });
-  }
-  if (req.headers['x-seed-secret'] !== secret) {
-    logSecurityEvent(EVENTS.SEED_BLOCKED, {
-      ip: req.ip,
-      requestId: req.id,
-      reason: 'Geçersiz seed secret',
-    });
-    return res.status(403).json({ error: 'Forbidden' });
-  }
-  next();
-}, seedAdmin);
+// Yetki zinciri ROUTE seviyesinde (S22-1). Sıra: ADMIN_WEB_ONLY (Bearer, Faz 4'te açılır) →
+// kimlik (Bearer ya da çerez) → rol → çerezliyse 2FA doğrulanmış olmalı (#547).
+const adminOnly = [adminWebOnlyGuard(), authenticate, requireAdmin, requireAdminMfa];
+// Yalnızca çerez oturumu (web): 2FA kurulum/doğrulama adımları — 2FA kapısından ÖNCE çalışır.
+const adminWebSession = [requireWebSession, requireAdmin];
+// Oturum içi hesap güvenliği (2FA doğrulanmış web oturumu).
+const adminWebVerified = [requireWebSession, requireAdmin, requireAdminMfa];
 
-// Admin login (no auth middleware — returns token)
-router.post('/login', adminLogin);
+// `POST /seed` KALDIRILDI (Faz 2 kararı, #549) → 404. Yerine: `npm run admin:create`.
 
-// All routes below require admin role
-router.get('/stats', authenticate, requireAdmin, getPlatformStats);
-router.get('/metrics', authenticate, requireAdmin, getMetrics);
+// Mobil admin girişi (Bearer JWT döner). ADMIN_WEB_ONLY açıkken kapalı.
+router.post('/login', adminWebOnlyGuard({ always: true }), adminLogin);
+
+// ─── Admin web girişi + 2FA (#548) ─────────────────────────────────────────────
+// `/api/admin/login` öneki → app.js `adminLoginLimiter` (IP başına 10 / 15 dk) burada da geçerli.
+router.post('/login/web', requireWebOrigin, validate(loginEmailSchema), web.adminWebLogin);
+router.post('/login/web/mfa', ...adminWebSession, validate(adminMfaVerifySchema), web.adminWebMfa);
+// enroll/* ilk kayıt ve OTURUM İÇİ YENİDEN KURULUM için ortaktır: 2FA etkin + bu oturumda
+// doğrulanmışsa yeniden kurulum (start `{ password }` ister); etkin ama doğrulanmamışsa 409.
+router.post('/login/web/mfa/enroll/start', ...adminWebSession, validate(adminEnrollStartSchema), web.enrollStart);
+router.post('/login/web/mfa/enroll/confirm', ...adminWebSession, validate(adminEmailCodeSchema), web.enrollConfirm);
+router.post('/login/web/mfa/enroll/activate', ...adminWebSession, validate(adminTotpSchema), web.enrollActivate);
+
+// Hesap güvenliği (oturum içi, 2FA doğrulanmış).
+router.post('/login/web/mfa/recovery-codes', ...adminWebVerified, validate(adminTotpSchema), web.regenerateRecoveryCodes);
+router.get('/mfa', ...adminWebVerified, web.getMfaSummary);
+
+// ─── Admin işlemleri ───────────────────────────────────────────────────────────
+router.get('/stats', ...adminOnly, getPlatformStats);
+router.get('/metrics', ...adminOnly, getMetrics);
+// Menü rozetleri — panel yoklar, oturumu uzatmaz (middleware/webSession NO_TOUCH_REQUESTS).
+router.get('/badge-counts', ...adminOnly, getBadgeCounts);
 
 // Ürün analitiği huni özeti — bkz. services/analyticsService.js
-router.get('/analytics/summary', authenticate, requireAdmin, getAnalyticsSummary);
+router.get('/analytics/summary', ...adminOnly, getAnalyticsSummary);
 
 // Restaurant approval
-router.get('/restaurants', authenticate, requireAdmin, getPendingRestaurants);
-router.get('/restaurants/:id', authenticate, requireAdmin, getRestaurantDetail);
-router.get('/restaurants/:id/certificate', authenticate, requireAdmin, getTaxCertificate);
-router.post('/restaurants/:id/approve', authenticate, requireAdmin, approveRestaurant);
-router.post('/restaurants/:id/reject', authenticate, requireAdmin, rejectRestaurant);
+router.get('/restaurants', ...adminOnly, getPendingRestaurants);
+router.get('/restaurants/:id', ...adminOnly, getRestaurantDetail);
+router.get('/restaurants/:id/certificate', ...adminOnly, getTaxCertificate);
+router.get('/restaurants/:id/certificate/file', ...adminOnly, getTaxCertificateFile); // #550
+router.post('/restaurants/:id/approve', ...adminOnly, approveRestaurant);
+router.post('/restaurants/:id/reject', ...adminOnly, rejectRestaurant);
 
 // User management
-router.get('/users', authenticate, requireAdmin, getUsers);
-router.post('/users/:id/suspend', authenticate, requireAdmin, suspendUser);
-router.post('/users/:id/unsuspend', authenticate, requireAdmin, unsuspendUser);
+router.get('/users', ...adminOnly, getUsers);
+router.post('/users/:id/suspend', ...adminOnly, suspendUser);
+router.post('/users/:id/unsuspend', ...adminOnly, unsuspendUser);
 
 // Review moderation
-router.get('/reviews', authenticate, requireAdmin, getFlaggedReviews);
-router.delete('/reviews/:id', authenticate, requireAdmin, deleteReview);
+router.get('/reviews', ...adminOnly, getFlaggedReviews);
+router.delete('/reviews/:id', ...adminOnly, deleteReview);
 
 // User reports
-router.get('/reports', authenticate, requireAdmin, getReports);
-router.put('/reports/:id', authenticate, requireAdmin, handleReport);
+router.get('/reports', ...adminOnly, getReports);
+router.put('/reports/:id', ...adminOnly, handleReport);
 
 // Manuel job tetikleme
-router.post('/jobs/friend-suggestions/run', authenticate, requireAdmin, triggerFriendSuggestions);
-router.post('/jobs/notification-cleanup/run', authenticate, requireAdmin, triggerNotificationCleanup);
-router.post('/jobs/season-reset/run', authenticate, requireAdmin, triggerSeasonReset);
+router.post('/jobs/friend-suggestions/run', ...adminOnly, triggerFriendSuggestions);
+router.post('/jobs/notification-cleanup/run', ...adminOnly, triggerNotificationCleanup);
+router.post('/jobs/season-reset/run', ...adminOnly, triggerSeasonReset);
 
-router.get('/place-requests', authenticate, requireAdmin, listRequests);
-router.patch('/place-requests/:id/review', authenticate, requireAdmin, reviewRequest);
+router.get('/place-requests', ...adminOnly, listRequests);
+router.patch('/place-requests/:id/review', ...adminOnly, reviewRequest);
+
+// Abonelik listesi (ADR §3 iskeleti; Faz 3'te iyzico alanlarıyla dolar).
+router.get('/subscriptions', ...adminOnly, listSubscriptions);
 
 module.exports = router;

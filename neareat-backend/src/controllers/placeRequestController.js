@@ -5,6 +5,7 @@
 
 const prisma = require('../utils/prisma');
 const { logRequest } = require('../services/logService');
+const { auditAdminAction, ADMIN_ACTIONS } = require('../utils/adminAudit');
 
 // Admin listelerinde talebi açan kullanıcıyı da içeren ortak select.
 const REQUEST_SELECT = {
@@ -93,19 +94,25 @@ async function listRequests(req, res, next) {
 
 // Admin: bir talebi "incelendi" (REVIEWED) olarak işaretler.
 async function reviewRequest(req, res, next) {
+  // #549: başarı/hata ADMIN_ACTION denetim olayı (404 de "error" olarak yazılır).
+  const audit = (result) => auditAdminAction(req, {
+    action: ADMIN_ACTIONS.PLACE_REQUEST_REVIEW, targetType: 'PlaceRequest', targetId: req.params.id, result,
+  });
   try {
     const { id } = req.params;
     const request = await prisma.placeRequest.findUnique({ where: { id } });
-    if (!request) return res.status(404).json({ error: 'Talep bulunamadı.' });
+    if (!request) { audit('error'); return res.status(404).json({ error: 'Talep bulunamadı.' }); }
 
     const updated = await prisma.placeRequest.update({
       where: { id },
       data: { status: 'REVIEWED' },
       select: REQUEST_SELECT,
     });
+    audit('ok');
     logRequest({ req, page: 'Admin', action: 'Mekan talebini inceledi', details: updated.placeName }).catch(() => {});
     res.json(updated);
   } catch (err) {
+    audit('error');
     next(err);
   }
 }

@@ -166,6 +166,11 @@ app.use('/api', apiLimiter);
 
 // Auth endpoint'leri küçük body, profil/fotoğraf yüklemeleri büyük olabilir
 app.use('/api/auth', express.json({ limit: '10kb' }));
+// Admin giriş/2FA uçları (#548) yalnızca kısa alanlar alır.
+app.use('/api/admin/login', express.json({ limit: '10kb' }));
+// #550: vergi levhası 5 MB'a kadar (JPEG/PNG/PDF) — base64 ~%33 büyütür; 5 MB'lık bir levhanın
+// sınırı genel 5 MB gövde sınırına takılıp 413 yerine anlaşılır 400 alabilmesi için bu uçta 7 MB.
+app.post('/api/restaurant-account/register', express.json({ limit: '7mb' }));
 app.use(express.json({ limit: '5mb' }));
 
 // ─── Input sanitizasyonu — body parse'dan hemen sonra ───────────────────────
