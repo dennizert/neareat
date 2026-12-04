@@ -31,6 +31,12 @@ export interface WebSessionPayload {
   mfa: MfaState;
   /** Backend eklerse kullanılır; yoksa `GET /restaurant-account/me` ile tamamlanır. */
   restaurantProfile?: RestaurantSummary | null;
+  /**
+   * Faz 2 (#558): yalnızca admin oturumunda. `idleExpiresAt` en çok 1 dk eski olabilir
+   * (`lastSeenAt` yazma aralığı); `GET /auth/web/session` oturumu uzatır.
+   */
+  idleExpiresAt?: string | null;
+  absoluteExpiresAt?: string | null;
 }
 
 export interface OpeningHoursDay { open: string; close: string; closed: boolean }

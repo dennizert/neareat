@@ -120,7 +120,8 @@ export default function RegisterPage() {
     try {
       const dataUrl = await readFileAsDataUrl(file);
       set('taxCertificate', { name: file.name, size: file.size, dataUrl });
-      setPreview(dataUrl);
+      // PDF önizlenmez (data URL iframe'i panel CSP'sine takılır): belge simgesi gösterilir.
+      setPreview(file.type === 'application/pdf' ? null : dataUrl);
     } catch {
       setFileError('Dosya okunamadı. Lütfen tekrar deneyin.');
     }
@@ -207,17 +208,17 @@ export default function RegisterPage() {
         {step === 2 && (
           <>
             <h2>Vergi levhası</h2>
-            <p className="muted" style={{ margin: 'var(--space-1) 0 var(--space-4)' }}>Vergi levhanızın fotoğrafını yükleyin. Yalnızca onay sürecinde kullanılır.</p>
+            <p className="muted" style={{ margin: 'var(--space-1) 0 var(--space-4)' }}>Vergi levhanızın fotoğrafını ya da PDF'ini yükleyin. Yalnızca onay sürecinde kullanılır.</p>
             {!f.taxCertificate ? (
               <label className="dropzone" htmlFor="levha" data-state={fileError ? 'error' : undefined}>
                 <Icon name="upload" />
                 <div style={{ marginTop: 'var(--space-2)', fontWeight: 600 }}>Dosya seçin</div>
-                <div className="hint">JPG veya PNG · en fazla 3,5 MB</div>
+                <div className="hint">JPG, PNG veya PDF · en fazla 5 MB</div>
                 <input ref={fileRef} className="sr-only" id="levha" type="file" accept={TAX_CERT_RULE.types.join(',')} onChange={(e) => onFile(e.target.files?.[0])} aria-describedby={fileError ? 'levha-err' : undefined} />
               </label>
             ) : (
               <div className="dropzone" data-state="done" style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'center', textAlign: 'left', padding: 'var(--space-4)' }}>
-                {preview ? <img src={preview} alt="Vergi levhası önizlemesi" style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 'var(--radius-sm)' }} /> : <Icon name="check-circle" />}
+                {preview ? <img src={preview} alt="Vergi levhası önizlemesi" style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 'var(--radius-sm)' }} /> : <span role="img" aria-label="PDF belgesi"><Icon name="file" /></span>}
                 <div style={{ flex: 1, minWidth: 0 }}><strong className="wrap-anywhere">{f.taxCertificate.name}</strong><div className="hint">{formatBytes(f.taxCertificate.size)} · yüklendi</div></div>
                 <label className="btn btn-ghost btn-sm" htmlFor="levha2">Değiştir</label>
                 <input ref={fileRef} className="sr-only" id="levha2" type="file" accept={TAX_CERT_RULE.types.join(',')} onChange={(e) => onFile(e.target.files?.[0])} />

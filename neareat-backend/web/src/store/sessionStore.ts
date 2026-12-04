@@ -4,7 +4,9 @@
  */
 import { create } from 'zustand';
 import * as client from '../api/client';
-import type { RestaurantSummary, SessionUser, WebSessionPayload } from '../types';
+import { loginAdminWeb } from '../api/admin';
+import { resetActivity } from '../utils/sessionTimer';
+import type { MfaState, RestaurantSummary, SessionUser, WebSessionPayload } from '../types';
 
 /**
  * `error`: oturum sorgusu 401 DIŞINDA bir hatayla döndü (429/5xx/ağ). Çerez geçerli olabilir;
@@ -12,12 +14,20 @@ import type { RestaurantSummary, SessionUser, WebSessionPayload } from '../types
  */
 export type SessionStatus = 'unknown' | 'loading' | 'anonymous' | 'authenticated' | 'error';
 /** Giriş ekranında gösterilecek bilgi. */
-export type SessionNotice = 'expired' | 'loggedOut' | 'applicationReceived' | 'emailVerified' | null;
+export type SessionNotice = 'expired' | 'loggedOut' | 'applicationReceived' | 'emailVerified'
+  /** Admin: 2FA adımında 5 hatalı deneme → sunucu oturumu sildi; baştan giriş. */
+  | 'mfaReset'
+  | null;
 
 interface SessionState {
   status: SessionStatus;
   user: SessionUser | null;
   restaurant: RestaurantSummary | null;
+  /** Admin oturumunun 2FA durumu (#547). Restoranda her zaman `'none'`; oturumsuzken `null`. */
+  mfa: MfaState | null;
+  /** Admin oturumunun boşta ve mutlak bitişi (ms; #558 oturum yanıtı). Restoranda `null`. */
+  idleExpiresAt: number | null;
+  absoluteExpiresAt: number | null;
   notice: SessionNotice;
   /** `status === 'error'` iken gösterilecek metin. */
   bootstrapError: string | null;
@@ -28,6 +38,9 @@ interface SessionState {
   refresh: () => Promise<boolean>;
   loginEmail: (email: string, password: string) => Promise<void>;
   loginGoogle: (credential: string) => Promise<void>;
+  /** Faz 2: ayrı admin giriş ucu. Başarıda `mfa` 'enroll' ya da 'required' olur. */
+  loginAdmin: (email: string, password: string) => Promise<void>;
+  setMfa: (mfa: MfaState) => void;
   /** Sunucu onaylamazsa FIRLATIR ve yerel oturum korunur. */
   logout: () => Promise<void>;
   logoutAll: () => Promise<void>;
@@ -40,7 +53,10 @@ interface SessionState {
   setVerificationJustSent: (v: boolean) => void;
 }
 
-/** Web'e yalnızca RESTAURANT girebilir (Faz 1, FAZ1-ANALIZ §4-1). Backend de reddeder; bu ikinci kat. */
+/**
+ * Restoran giriş ucundan yalnızca RESTAURANT girebilir (FAZ1-ANALIZ §4-1). ADMIN Faz 2'de
+ * ayrı uçtan (`/panel/admin/giris`) girer. Backend de reddeder; bu ikinci kat.
+ */
 export class WrongRoleError extends Error {
   constructor() {
     super('Bu panel restoran sahipleri içindir.');
@@ -53,8 +69,28 @@ export function isEmailVerified(user: SessionUser | null): boolean {
   return user?.emailVerified !== false;
 }
 
+/** Web oturumu açabilen roller (Faz 2: ADMIN eklendi). USER oturumu panelde anonim sayılır. */
+function isPanelRole(session: WebSessionPayload | null): session is WebSessionPayload {
+  return !!session && (session.user.role === 'RESTAURANT' || session.user.role === 'ADMIN');
+}
+
+function ms(v: string | null | undefined): number | null {
+  const t = v ? Date.parse(v) : NaN;
+  return Number.isNaN(t) ? null : t;
+}
+
+function adminFields(session: WebSessionPayload) {
+  return {
+    mfa: session.user.role === 'ADMIN' ? (session.mfa ?? 'required') : ('none' as MfaState),
+    idleExpiresAt: ms(session.idleExpiresAt),
+    absoluteExpiresAt: ms(session.absoluteExpiresAt),
+  };
+}
+
 async function resolve(session: WebSessionPayload | null): Promise<{ user: SessionUser | null; restaurant: RestaurantSummary | null }> {
   if (!session) return { user: null, restaurant: null };
+  // Admin'in restoran özeti yoktur.
+  if (session.user.role === 'ADMIN') return { user: session.user, restaurant: null };
   // Doğrulanmamış hesapta restoran uçları 403 EMAIL_NOT_VERIFIED döner; doğrulama ekranı
   // restoran bilgisine ihtiyaç duymaz.
   if (!isEmailVerified(session.user)) return { user: session.user, restaurant: null };
@@ -73,6 +109,9 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   status: 'unknown',
   user: null,
   restaurant: null,
+  mfa: null,
+  idleExpiresAt: null,
+  absoluteExpiresAt: null,
   notice: null,
   bootstrapError: null,
   verificationJustSent: false,
@@ -82,12 +121,12 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     set({ status: 'loading', bootstrapError: null });
     try {
       const session = await client.fetchSession(); // yalnızca 401 → null
-      if (!session || session.user.role !== 'RESTAURANT') {
-        set({ status: 'anonymous', user: null, restaurant: null });
+      if (!isPanelRole(session)) {
+        set({ status: 'anonymous', user: null, restaurant: null, mfa: null, idleExpiresAt: null, absoluteExpiresAt: null });
         return;
       }
       const { user, restaurant } = await resolve(session);
-      set({ status: 'authenticated', user, restaurant });
+      set({ status: 'authenticated', user, restaurant, ...adminFields(session) });
     } catch (err) {
       const status = client.getStatus(err);
       const message = status === 429
@@ -99,12 +138,12 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   async refresh() {
     const session = await client.fetchSession();
-    if (!session || session.user.role !== 'RESTAURANT') {
-      set({ status: 'anonymous', user: null, restaurant: null });
+    if (!isPanelRole(session)) {
+      set({ status: 'anonymous', user: null, restaurant: null, mfa: null, idleExpiresAt: null, absoluteExpiresAt: null });
       return false;
     }
     const { user, restaurant } = await resolve(session);
-    set({ status: 'authenticated', user, restaurant, bootstrapError: null });
+    set({ status: 'authenticated', user, restaurant, bootstrapError: null, ...adminFields(session) });
     return true;
   },
 
@@ -118,19 +157,35 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     await applyLogin(session);
   },
 
+  async loginAdmin(email, password) {
+    const session = await loginAdminWeb(email, password);
+    if (!session || session.user.role !== 'ADMIN') {
+      // Backend admin ucunda başka rolü zaten reddeder (401, genel mesaj); bu ikinci kat.
+      if (session) await client.logout().catch(() => {});
+      throw new WrongRoleError();
+    }
+    set({ status: 'authenticated', user: session.user, restaurant: null, notice: null, bootstrapError: null, ...adminFields(session) });
+  },
+
+  setMfa(mfa) {
+    set({ mfa });
+  },
+
   async logout() {
     await client.logout();
-    set({ status: 'anonymous', user: null, restaurant: null, notice: 'loggedOut', verificationJustSent: false });
+    resetActivity();
+    set({ status: 'anonymous', user: null, restaurant: null, mfa: null, idleExpiresAt: null, absoluteExpiresAt: null, notice: 'loggedOut', verificationJustSent: false });
   },
 
   async logoutAll() {
     await client.logoutAll();
-    set({ status: 'anonymous', user: null, restaurant: null, notice: 'loggedOut', verificationJustSent: false });
+    resetActivity();
+    set({ status: 'anonymous', user: null, restaurant: null, mfa: null, idleExpiresAt: null, absoluteExpiresAt: null, notice: 'loggedOut', verificationJustSent: false });
   },
 
   clear(notice = null) {
     client.setCsrfToken(null);
-    set({ status: 'anonymous', user: null, restaurant: null, notice, verificationJustSent: false });
+    set({ status: 'anonymous', user: null, restaurant: null, mfa: null, idleExpiresAt: null, absoluteExpiresAt: null, notice, verificationJustSent: false });
   },
 
   setNotice(notice) {
@@ -158,7 +213,7 @@ async function applyLogin(session: WebSessionPayload | null) {
     throw new WrongRoleError();
   }
   const { user, restaurant } = await resolve(session);
-  useSessionStore.setState({ status: 'authenticated', user, restaurant, notice: null, bootstrapError: null });
+  useSessionStore.setState({ status: 'authenticated', user, restaurant, mfa: 'none', idleExpiresAt: null, absoluteExpiresAt: null, notice: null, bootstrapError: null });
 }
 
 /** Restoran panelin tamamını görebilir mi? (V2: PENDING/REJECTED yalnızca durum ekranı.) */
@@ -171,5 +226,19 @@ export function safeReturnPath(raw: string | null | undefined): string | null {
   if (!raw) return null;
   if (!raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) return null;
   if (raw.startsWith('/giris') || raw.startsWith('/sifre-sifirla') || raw.startsWith('/kayit') || raw.startsWith('/eposta-dogrula')) return null;
+  if (raw.startsWith('/admin')) return null; // admin yolları restoran girişinin dönüşü olamaz
   return raw;
+}
+
+/** Admin girişinden sonra dönülecek yol: yalnızca `/admin` altı, giriş/2FA ekranları hariç. */
+export function safeAdminReturnPath(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  if (!raw.startsWith('/admin') || raw.startsWith('//') || raw.includes('\\')) return null;
+  if (/^\/admin\/(giris|2fa)/.test(raw)) return null;
+  if (raw !== '/admin' && !raw.startsWith('/admin/') && !raw.startsWith('/admin?')) return null;
+  return raw;
+}
+
+export function isAdmin(user: SessionUser | null): boolean {
+  return user?.role === 'ADMIN';
 }

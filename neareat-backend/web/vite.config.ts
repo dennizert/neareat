@@ -21,6 +21,8 @@ export default defineConfig({
     proxy: {
       '/api': { target: BACKEND, changeOrigin: false },
       '/odeme': { target: BACKEND, changeOrigin: false },
+      // Faz 2 admin: son Google Play bildirimi teşhis ucu /api dışında.
+      '/webhooks': { target: BACKEND, changeOrigin: false },
     },
   },
   test: {
