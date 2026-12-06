@@ -121,16 +121,15 @@ describe('Admin web: 2FA kaydı → başvuru onayı → askı → çıkış', ()
 
       // ── Onayla
       await dialog.getByRole('button', { name: 'Onayla' }).click();
-      // Tasarımda ikinci adımda onay ("Geri" + "Onayla") beklenir; ilk tıklamanın onayı
-      // doğrudan göndermesi ayrı bir hata kaydında izleniyor. Yolculuk iki davranışta da
-      // sonucu (APPROVED + toast) doğrular; onay adımının varlığı burada kapı değildir.
+      // #560 KAPISI: ilk "Onayla" tıklaması YALNIZCA onay adımını açar; başvuru hâlâ
+      // PENDING kalmalı. Asıl onay ayrı "Onayı tamamla" butonuyla gider.
       const statusOf = async () => (await prisma.restaurantProfile.findUnique({ where: { id: profile.id } })).status;
+      await dialog.getByRole('button', { name: 'Geri' }).waitFor();
+      const completeBtn = dialog.getByRole('button', { name: 'Onayı tamamla' });
+      await completeBtn.waitFor();
       await page.waitForTimeout(1000);
-      if ((await statusOf()) === 'PENDING') {
-        // Onay adımı ("Geri" + "Onayla") → asıl onay
-        await dialog.getByRole('button', { name: 'Geri' }).waitFor();
-        await dialog.getByRole('button', { name: 'Onayla' }).click();
-      }
+      expect(await statusOf()).toBe('PENDING');
+      await completeBtn.click();
       await dialog.waitFor({ state: 'hidden' });
       await waitForToastsGone(page);
       await page.getByRole('tab', { name: /Onaylı/ }).click();
