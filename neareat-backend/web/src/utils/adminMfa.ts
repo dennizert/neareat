@@ -53,22 +53,8 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-/** Kalan kurtarma kodu ≤3 ise kalıcı uyarı (FAZ2-ANALIZ §3-B.4). */
+/** Kalan kurtarma kodu ≤3 ise kalıcı uyarı vurgusu (FAZ2-ANALIZ §3-B.4). Kaynak `GET /admin/mfa`. */
 export const LOW_RECOVERY_THRESHOLD = 3;
-const LOW_KEY = 'eatlas_admin_recovery_remaining';
-
-export function setRemainingRecoveryCodes(n: number | null): void {
-  try {
-    if (n == null) sessionStorage.removeItem(LOW_KEY);
-    else sessionStorage.setItem(LOW_KEY, String(n));
-  } catch {}
-}
-export function getRemainingRecoveryCodes(): number | null {
-  try {
-    const v = sessionStorage.getItem(LOW_KEY);
-    return v == null ? null : Number(v);
-  } catch { return null; }
-}
-export function isLowRecovery(n: number | null): boolean {
+export function isLowRecovery(n: number | null | undefined): boolean {
   return n != null && n <= LOW_RECOVERY_THRESHOLD;
 }

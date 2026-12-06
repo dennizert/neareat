@@ -56,9 +56,9 @@ describe('giriş ve 2FA uçları (ADR-001 §3)', () => {
     const r = await admin.verifyMfa({ recoveryCode: 'ABCD-1234' });
     expect(calls[0].url).toBe('/admin/login/web/mfa');
     expect(csrf(calls[0])).toBe('tok');
-    expect(r).toEqual({ usedRecoveryCode: true, recoveryCodesRemaining: 3 });
+    expect(r).toEqual({ usedRecoveryCode: true, recoveryCodesRemaining: 3, sessionRefreshed: true });
     expect(calls[1].url).toBe(WEB_SESSION_CONTRACT.session);
-    await expect(admin.verifyMfa({ code: '123456' })).resolves.toEqual({ usedRecoveryCode: false, recoveryCodesRemaining: null });
+    await expect(admin.verifyMfa({ code: '123456' })).resolves.toEqual({ usedRecoveryCode: false, recoveryCodesRemaining: null, sessionRefreshed: true });
     expect(calls[3].url).toBe(WEB_SESSION_CONTRACT.session);
   });
 
@@ -79,11 +79,38 @@ describe('giriş ve 2FA uçları (ADR-001 §3)', () => {
     expect(JSON.parse(calls[1].data)).toEqual({ password: 'pw' });
     await expect(admin.confirmEnrollment('123456')).resolves.toEqual({ otpauthUri: 'otpauth://totp/E?secret=AB', manualEntryKey: 'AB' });
     expect(JSON.parse(calls[2].data)).toEqual({ emailCode: '123456' });
-    await expect(admin.activateEnrollment('654321')).resolves.toEqual({ recoveryCodes: ['a', 'b'], otherSessionsRevoked: false });
+    await expect(admin.activateEnrollment('654321')).resolves.toEqual({ recoveryCodes: ['a', 'b'], otherSessionsRevoked: false, sessionRefreshed: true });
     reenroll = true;
-    await expect(admin.activateEnrollment('654321')).resolves.toEqual({ recoveryCodes: [], otherSessionsRevoked: true });
+    await expect(admin.activateEnrollment('654321')).resolves.toEqual({ recoveryCodes: [], otherSessionsRevoked: true, sessionRefreshed: true });
     await expect(admin.regenerateRecoveryCodes('111111')).resolves.toEqual({ recoveryCodes: ['x'] });
     expect(calls.at(-1)?.url).toBe('/admin/login/web/mfa/recovery-codes');
+  });
+
+  it('POST başarılı, oturum yenileme başarısız → kurtarma kodları ve kalan sayı YİNE döner', async () => {
+    useAdapter((c) => {
+      if (c.url === WEB_SESSION_CONTRACT.session) return { status: 429, data: { error: 'Çok fazla istek' } };
+      if (c.url?.endsWith('/activate')) return { status: 200, data: { recoveryCodes: ['a', 'b'] } };
+      return { status: 200, data: { recoveryCodesRemaining: 4 } };
+    });
+    await expect(admin.activateEnrollment('654321')).resolves.toEqual({ recoveryCodes: ['a', 'b'], otherSessionsRevoked: false, sessionRefreshed: false });
+    await expect(admin.verifyMfa({ recoveryCode: 'X' })).resolves.toEqual({ usedRecoveryCode: true, recoveryCodesRemaining: 4, sessionRefreshed: false });
+  });
+
+  it('kurulum uçlarında 401 global yönlendirmeyi tetiklemez (tek bildirim, sihirbaz ele alır)', async () => {
+    const onUnauthorized = vi.fn();
+    configureApi({ onUnauthorized });
+    useAdapter(() => ({ status: 401, data: { code: 'WEB_SESSION_INVALID' } }));
+    await expect(admin.confirmEnrollment('123456')).rejects.toBeTruthy();
+    await expect(admin.activateEnrollment('123456')).rejects.toBeTruthy();
+    await expect(admin.startEnrollment()).rejects.toBeTruthy();
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('PASSWORD_REQUIRED sınıflandırılır; GET /admin/mfa kalan kod sayısı', async () => {
+    expect(admin.classifyMfaError(axiosError(400, { code: 'PASSWORD_REQUIRED' })).kind).toBe('passwordRequired');
+    useAdapter(() => ({ status: 200, data: { enabled: true, enabledAt: '2026-11-30', recoveryCodesRemaining: 7 } }));
+    await expect(admin.getMfaSummary()).resolves.toEqual({ enabled: true, enabledAt: '2026-11-30', recoveryCodesRemaining: 7 });
+    expect(calls[0].url).toBe('/admin/mfa');
   });
 
   it('alternatif alan adları KABUL EDİLMEZ (sözleşme kesin)', async () => {
@@ -116,12 +143,21 @@ describe('giriş ve 2FA uçları (ADR-001 §3)', () => {
 });
 
 describe('istemci kancaları', () => {
-  it('403 MFA_REQUIRED → onMfaRequired', async () => {
+  it('#559: 403 MFA_REQUIRED (admin dışı uç dahil) → kanca + istek sonuçlanmaz (hata gösterilmez)', async () => {
     const onMfaRequired = vi.fn();
     configureApi({ onMfaRequired });
     useAdapter(() => ({ status: 403, data: { code: 'MFA_REQUIRED' } }));
-    await expect(admin.getStats()).rejects.toBeTruthy();
-    expect(onMfaRequired).toHaveBeenCalledTimes(1);
+    const settled = vi.fn();
+    admin.getStats().then(settled, settled);
+    api.get('/notifications/unread-count').then(settled, settled);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(onMfaRequired).toHaveBeenCalledTimes(2);
+    expect(settled).not.toHaveBeenCalled();
+  });
+
+  it('oturum sorgusu MFA_REQUIRED alırsa askıda kalmaz (giriş akışı ucu)', async () => {
+    useAdapter(() => ({ status: 403, data: { code: 'MFA_REQUIRED' } }));
+    await expect(admin.loginAdminWeb('a@b.co', 'x')).rejects.toBeTruthy();
   });
 
   it('rozet yoklaması tek istek (badge-counts, noTouch) etkinlik saymaz; normal istek sayar', async () => {
@@ -186,7 +222,10 @@ describe('oturum süresi (saf)', () => {
   it('30 dk boşta; 2 dk kala uyarı; mutlak bitiş önce gelirse o', () => {
     const t = 1_000_000;
     const d = sessionDeadline(t);
-    expect(d).toBe(t + ADMIN_IDLE_MS);
+    // İstemci tahmini sunucunun yazma aralığı (60 sn) kadar temkinli: asla geç bitmez.
+    expect(d).toBe(t + ADMIN_IDLE_MS - 60_000);
+    // Sunucunun idleExpiresAt'i daha geçse (oturum sorgusu anındaki kesin değer) o kullanılır.
+    expect(sessionDeadline(t, ADMIN_IDLE_MS, null, t + ADMIN_IDLE_MS)).toBe(t + ADMIN_IDLE_MS);
     expect(timeoutPhase(d - 3 * 60_000, d)).toBe('active');
     expect(timeoutPhase(d - 60_000, d)).toBe('warning');
     expect(timeoutPhase(d, d)).toBe('expired');
