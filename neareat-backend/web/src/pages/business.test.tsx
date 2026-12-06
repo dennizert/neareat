@@ -108,7 +108,7 @@ describe('Restoran başvurusu', () => {
     fireEvent.change(input, { target: { files: [file('vergi-levhası.pdf', 'application/pdf', 200 * 1024)] } });
     expect(await screen.findByText('vergi-levhası.pdf')).toBeInTheDocument();
     expect(screen.getByText(/200 KB · yüklendi/)).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'PDF belgesi' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'PDF belgesi' })).toHaveClass('doc-icon'); // boyutlu kap (0 px değil)
     expect(screen.queryByAltText('Vergi levhası önizlemesi')).toBeNull();
   });
 

@@ -56,6 +56,10 @@ const AUTH_FLOW_PATHS = [
   // ekran ele alır (5 hatalı denemede baştan giriş mesajı).
   '/admin/login/web',
   '/admin/login/web/mfa',
+  // Kurulum adımları da: 5. hatalı denemede tek bildirim (sihirbaz "baştan giriş" der).
+  '/admin/login/web/mfa/enroll/start',
+  '/admin/login/web/mfa/enroll/confirm',
+  '/admin/login/web/mfa/enroll/activate',
 ];
 
 /** Uzun süren çağrılar: 5 MB'lık başvuru gövdesi, AI rapor (backend bütçesi 60 sn). */
@@ -170,8 +174,12 @@ api.interceptors.response.use(
       hooks.onEmailNotVerified?.();
     }
 
-    if (status === 403 && body && typeof body === 'object' && (body as { code?: unknown }).code === MFA_REQUIRED_CODE) {
+    // #559: 2FA'sı tamamlanmamış admin oturumunda HER uç (admin dışı dahil) 403 MFA_REQUIRED
+    // döner. Bu bir hata değil, yönlendirmedir: kanca 2FA ekranına götürür ve istek hiç
+    // sonuçlanmaz (çağıran ekran hata toast'u/durumu göstermez; yönlendirmeyle zaten kapanır).
+    if (status === 403 && body && typeof body === 'object' && (body as { code?: unknown }).code === MFA_REQUIRED_CODE && !isAuthFlowPath(config)) {
       hooks.onMfaRequired?.();
+      return new Promise(() => {});
     }
 
     if (status === 401 && !isAuthFlowPath(config)) {

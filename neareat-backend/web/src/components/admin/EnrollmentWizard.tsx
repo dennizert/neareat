@@ -42,6 +42,7 @@ export function EnrollmentWizard({ mode, account, onDone, onSessionGone, onAlrea
   const [enrollment, setEnrollment] = useState<MfaEnrollment | null>(null);
   const [codes, setCodes] = useState<string[]>([]);
   const [revoked, setRevoked] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [expiresMin, setExpiresMin] = useState(10);
   const [error, setError] = useState<{ kind: MfaErrorKind | 'field'; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -60,7 +61,15 @@ export function EnrollmentWizard({ mode, account, onDone, onSessionGone, onAlrea
     } catch (err) {
       const e = classifyMfaError(err);
       if (e.kind === 'sessionGone') { onSessionGone(); return; }
-      if (e.kind === 'alreadyEnabled' && mode === 'initial' && onAlreadyEnabled) { onAlreadyEnabled(); return; }
+      // İlk kurulumda şifre alanı yok: şifre hataları/409 "kurulum zaten bitmiş" demektir (başka
+      // sekme ya da yarım kalan etkinleştirme). Görünür hata + oturumu yeniden çekip doğru ekrana.
+      if (mode === 'initial' && (e.kind === 'alreadyEnabled' || e.kind === 'passwordInvalid' || e.kind === 'passwordRequired')) {
+        const msg = 'İki adımlı doğrulama bu hesapta zaten etkin. Doğrulama ekranına yönlendiriliyorsunuz.';
+        setError({ kind: e.kind, message: msg });
+        toast(msg, 'info'); // yönlendirmeden sonra da görünür kalsın
+        onAlreadyEnabled?.();
+        return;
+      }
       if (e.kind === 'enrollNotStarted') { setStep('start'); setEnrollment(null); }
       setError({ kind: e.kind, message: e.message });
     } finally {
@@ -108,6 +117,7 @@ export function EnrollmentWizard({ mode, account, onDone, onSessionGone, onAlrea
         setEnrollment(null); // sır artık gerekmiyor
         setCodes(r.recoveryCodes);
         setRevoked(r.otherSessionsRevoked);
+        setRefreshFailed(!r.sessionRefreshed);
         setStep('done');
       } catch (err) {
         clearCodesPending();
@@ -126,6 +136,11 @@ export function EnrollmentWizard({ mode, account, onDone, onSessionGone, onAlrea
   if (step === 'done') {
     return (
       <div className="stack">
+        {refreshFailed && (
+          <Alert tone="warning" title="Oturum bilgisi yenilenemedi.">
+            İşleminiz tamamlandı. {mode === 'initial' ? 'Kodları kaydettikten sonra panele geçerken sorun yaşarsanız sayfayı yenileyin.' : 'Sorun yaşarsanız sayfayı yenileyin.'}
+          </Alert>
+        )}
         <Alert tone="success" title={mode === 'initial' ? 'İki adımlı doğrulama etkin.' : 'Yeni doğrulama uygulaması etkin.'}>
           {mode === 'reenroll' && (
             <>Eski uygulamadaki kodlar artık geçersiz. Kurtarma kodlarınız değişmedi.{revoked ? ' Diğer bütün web oturumlarınız kapatıldı.' : ''}</>
@@ -145,7 +160,8 @@ export function EnrollmentWizard({ mode, account, onDone, onSessionGone, onAlrea
 
   const order = step === 'qr' ? 1 : 0;
   const key = enrollment?.manualEntryKey ?? null;
-  const passwordError = error && (error.kind === 'passwordInvalid' || (error.kind === 'field' && step === 'start')) ? error.message : undefined;
+  // Şifre hatası yalnızca şifre alanı olan modda alana bağlanır; aksi halde genel uyarıda görünür.
+  const passwordError = mode === 'reenroll' && error && (error.kind === 'passwordInvalid' || (error.kind === 'field' && step === 'start')) ? error.message : undefined;
 
   return (
     <div className="stack">

@@ -218,7 +218,7 @@ export default function RegisterPage() {
               </label>
             ) : (
               <div className="dropzone" data-state="done" style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'center', textAlign: 'left', padding: 'var(--space-4)' }}>
-                {preview ? <img src={preview} alt="Vergi levhası önizlemesi" style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 'var(--radius-sm)' }} /> : <span role="img" aria-label="PDF belgesi"><Icon name="file" /></span>}
+                {preview ? <img src={preview} alt="Vergi levhası önizlemesi" style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 'var(--radius-sm)' }} /> : <span className="doc-icon" role="img" aria-label="PDF belgesi"><Icon name="file" /></span>}
                 <div style={{ flex: 1, minWidth: 0 }}><strong className="wrap-anywhere">{f.taxCertificate.name}</strong><div className="hint">{formatBytes(f.taxCertificate.size)} · yüklendi</div></div>
                 <label className="btn btn-ghost btn-sm" htmlFor="levha2">Değiştir</label>
                 <input ref={fileRef} className="sr-only" id="levha2" type="file" accept={TAX_CERT_RULE.types.join(',')} onChange={(e) => onFile(e.target.files?.[0])} />

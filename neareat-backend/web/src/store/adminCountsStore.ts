@@ -1,6 +1,6 @@
 /** Admin yan menü rozetleri: bekleyen başvuru, şikâyet ve yer talebi (`GET /admin/badge-counts`). */
 import { create } from 'zustand';
-import { getBadgeCounts } from '../api/admin';
+import { getBadgeCounts, getMfaSummary } from '../api/admin';
 
 type CountKey = 'pendingApplications' | 'pendingReports' | 'pendingPlaceRequests';
 
@@ -8,6 +8,10 @@ interface AdminCountsState {
   pendingApplications: number | null;
   pendingReports: number | null;
   pendingPlaceRequests: number | null;
+  /** Kalan kurtarma kodu (`GET /admin/mfa`); bilinmiyorsa `null`. */
+  recoveryCodesRemaining: number | null;
+  loadMfaSummary: () => Promise<void>;
+  setRecoveryCodesRemaining: (n: number | null) => void;
   /** Yoklama: tek istek, oturumu uzatmaz (`noTouch`, sunucuda NO_TOUCH). */
   refresh: () => Promise<void>;
   setPendingApplications: (n: number) => void;
@@ -21,6 +25,13 @@ export const useAdminCountsStore = create<AdminCountsState>((set, get) => ({
   pendingApplications: null,
   pendingReports: null,
   pendingPlaceRequests: null,
+  recoveryCodesRemaining: null,
+  async loadMfaSummary() {
+    try {
+      set({ recoveryCodesRemaining: (await getMfaSummary()).recoveryCodesRemaining });
+    } catch {}
+  },
+  setRecoveryCodesRemaining: (recoveryCodesRemaining) => set({ recoveryCodesRemaining }),
   async refresh() {
     try {
       const c = await getBadgeCounts();
@@ -34,5 +45,5 @@ export const useAdminCountsStore = create<AdminCountsState>((set, get) => ({
     const n = get()[key];
     if (n != null) set({ [key]: Math.max(0, n - 1) } as Partial<AdminCountsState>);
   },
-  reset: () => set({ pendingApplications: null, pendingReports: null, pendingPlaceRequests: null }),
+  reset: () => set({ pendingApplications: null, pendingReports: null, pendingPlaceRequests: null, recoveryCodesRemaining: null }),
 }));

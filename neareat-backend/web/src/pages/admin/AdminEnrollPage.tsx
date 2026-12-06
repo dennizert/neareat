@@ -31,7 +31,7 @@ export default function AdminEnrollPage() {
           setMfa('none');
           navigate(adminPathForMfa('none', params.get('donus')), { replace: true });
         }}
-        onSessionGone={() => clear('expired')}
+        onSessionGone={() => clear('mfaReset')}
         onAlreadyEnabled={() => { refresh().catch(() => setMfa('required')); }}
         onCancel={cancel}
       />

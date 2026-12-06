@@ -39,8 +39,14 @@ export type TimeoutPhase = 'active' | 'warning' | 'expired';
  * istek sunucuda da süreyi uzatır. `absoluteDeadline` (8 sa) önce gelirse o kullanılır:
  * o noktada "uzat" işe yaramaz, yine de uyarı gösterilir.
  */
+export const SERVER_TOUCH_INTERVAL_MS = 60 * 1000;
+
 export function sessionDeadline(last: number, idleMs = ADMIN_IDLE_MS, absoluteDeadline: number | null = null, serverIdleDeadline: number | null = null): number {
-  const idle = Math.max(last + idleMs, serverIdleDeadline ?? 0);
+  // Sunucu `lastSeenAt`'i en çok dakikada bir yazar: gerçek bitiş, istemcinin "son istek + 30 dk"
+  // tahmininden 60 sn'ye kadar ERKEN olabilir. Bu yüzden istemci tahmini yazma aralığı kadar
+  // kısaltılır; sunucunun verdiği `idleExpiresAt` (oturum sorgusu anındaki kesin değer) öncelikli
+  // alt sınırdır. Sonuç: sayaç sunucudan geç bitmez, en kötü ihtimalle ≤60 sn erken uyarır.
+  const idle = Math.max(last + idleMs - SERVER_TOUCH_INTERVAL_MS, serverIdleDeadline ?? 0);
   return absoluteDeadline != null && absoluteDeadline < idle ? absoluteDeadline : idle;
 }
 

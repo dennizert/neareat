@@ -90,6 +90,26 @@ describe('Kullanıcılar', () => {
     await waitFor(() => expect(useToastStore.getState().items[0]?.message).toBe('Son etkin admin askıya alınamaz.'));
   });
 
+  it('#554: arama yazıldıktan sonraki 300 ms içinde seçilen rol kaybolmaz', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderRoute(<UsersPage />, { path: '/admin/kullanicilar', initial: '/admin/kullanicilar' });
+    await screen.findByText('Zeynep Arslan');
+    fireEvent.change(screen.getByLabelText('Ara'), { target: { value: 'qa' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    fireEvent.change(screen.getByLabelText('Rol'), { target: { value: 'ADMIN' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50); });
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/admin/kullanicilar?rol=ADMIN&q=qa'));
+    expect(screen.getByLabelText('Rol')).toHaveValue('ADMIN');
+    await waitFor(() => expect(admin.getUsers).toHaveBeenLastCalledWith({ search: 'qa', role: 'ADMIN', page: 1 }));
+    // Aramayı temizleyip hemen rol değiştirmek de rolü kaybettirmez.
+    fireEvent.change(screen.getByLabelText('Ara'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Rol'), { target: { value: 'RESTAURANT' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50); });
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/admin/kullanicilar?rol=RESTAURANT'));
+    expect(screen.getByTestId('location').textContent).not.toContain('q=');
+    vi.useRealTimers();
+  });
+
   it('rol "Tümü" → role=ALL ve URL’de', async () => {
     renderRoute(<UsersPage />, { path: '/admin/kullanicilar', initial: '/admin/kullanicilar' });
     await screen.findByText('Zeynep Arslan');
