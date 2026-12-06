@@ -74,6 +74,12 @@ export default function PlaceRequestsPage() {
           <div className="card card-flush">
             <DataTable caption="Yer talepleri" rows={rows} rowKey={(r) => r.id} columns={[
               { key: 'place', header: 'Mekân', render: (r) => <><span className="cell-title">{r.placeName}</span>{r.placeAddress && <div className="subtle">{r.placeAddress}</div>}</> },
+              { key: 'count', header: 'Talep sayısı', className: 'num', render: (r) => {
+                const n = r.requestCount ?? 1;
+                return n > 1
+                  ? <StatusBadge tone="info">{n} kullanıcı</StatusBadge>
+                  : <span className="subtle">1 kullanıcı</span>;
+              } },
               { key: 'user', header: 'Talep eden', className: 'wrap-anywhere', render: (r) => r.user ? `${r.user.displayName} (${r.user.email})` : '—' },
               { key: 'note', header: 'Not', className: 'wrap-anywhere', render: (r) => r.note || '—' },
               { key: 'date', header: 'Tarih', className: 'num', render: (r) => formatDateShort(r.createdAt) },

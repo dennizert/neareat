@@ -176,7 +176,7 @@ export const PRIVACY_POLICY: LegalBlock[] = [
   },
   {
     "t": "p",
-    "x": "Gizlilik politikamıza ilişkin soru ve talepleriniz için:\n\nNearEat\nE-posta: info@eatlas.app\nKişisel Veri Sorumlusu: Eatlas Yazılım ve Teknoloji Hizmetleri"
+    "x": "Gizlilik politikamıza ilişkin soru ve talepleriniz için:\n\nEatlas\nE-posta: info@eatlas.app\nKişisel Veri Sorumlusu: Eatlas Yazılım ve Teknoloji Hizmetleri"
   }
 ];
 export const KVKK_TEXT: LegalBlock[] = [

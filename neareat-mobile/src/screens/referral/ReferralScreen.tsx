@@ -33,8 +33,8 @@ export default function ReferralScreen() {
     if (!info) return;
     try {
       await Share.share({
-        message: `NearEat'i dene! Kaydolurken "${info.code}" referans kodumu gir, ikimiz de yıldız kazanırız 🍽️ https://neareat.app`,
-        title: 'NearEat\'e Davet',
+        message: `Eatlas'ı dene! Kaydolurken "${info.code}" referans kodumu gir, ikimiz de yıldız kazanırız 🍽️ https://eatlastr.com`,
+        title: 'Eatlas\'a Davet',
       });
     } catch {
       // kullanıcı iptal etti

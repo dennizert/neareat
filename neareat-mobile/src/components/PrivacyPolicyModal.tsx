@@ -148,7 +148,7 @@ function PrivacyPolicyContent({ styles }: { styles: ReturnType<typeof makeStyles
       <Body styles={styles} text="Bu politika zaman zaman güncellenebilir. Önemli değişiklikler uygulama bildirimi veya e-posta yoluyla duyurulacaktır. Güncelleme sonrası uygulamayı kullanmaya devam etmeniz politikayı kabul ettiğiniz anlamına gelir." />
 
       <SectionTitle styles={styles} text="9. İletişim" />
-      <Body styles={styles} text="Gizlilik politikamıza ilişkin soru ve talepleriniz için:\n\nNearEat\nE-posta: info@eatlas.app\nKişisel Veri Sorumlusu: Eatlas Yazılım ve Teknoloji Hizmetleri" />
+      <Body styles={styles} text="Gizlilik politikamıza ilişkin soru ve talepleriniz için:\n\nEatlas\nE-posta: info@eatlas.app\nKişisel Veri Sorumlusu: Eatlas Yazılım ve Teknoloji Hizmetleri" />
     </View>
   );
 }

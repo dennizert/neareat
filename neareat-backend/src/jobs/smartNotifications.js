@@ -212,7 +212,7 @@ async function runInactivityReminder() {
         '👋 Seni özledik!',
         favName
           ? `${favName} dahil favori restoranlarında yeni indirimler olabilir. Keşfet!`
-          : "NearEat'te çok şey kaçırıyor olabilirsin. Hemen keşfet!",
+          : "Eatlas'ta çok şey kaçırıyor olabilirsin. Hemen keşfet!",
         { screen: 'Home' },
       ).catch(() => {});
 

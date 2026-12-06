@@ -14,7 +14,7 @@ const LEVEL_BADGES = [
   'Yeni Kaşif',
   'Gastronomi Meraklısı',
   'Restoran Uzmanı',
-  'NearEat Elçisi',
+  'Eatlas Elçisi',
   'Gastronomi Efsanesi',
 ];
 

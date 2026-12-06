@@ -34,10 +34,10 @@ describe('getLevel', () => {
     expect(getLevel(149).level).toBe(3);
   });
 
-  it('returns level 4 and "NearEat Elçisi" for 150 stars', () => {
+  it('returns level 4 and "Eatlas Elçisi" for 150 stars', () => {
     const result = getLevel(150);
     expect(result.level).toBe(4);
-    expect(result.badge).toBe('NearEat Elçisi');
+    expect(result.badge).toBe('Eatlas Elçisi');
   });
 
   it('returns level 4 for 249 stars (boundary below level 5)', () => {

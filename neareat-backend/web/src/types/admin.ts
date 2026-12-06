@@ -150,6 +150,8 @@ export interface PlaceRequestRow {
   status: PlaceRequestStatus;
   createdAt: string;
   user?: { id: string; displayName: string; email: string } | null;
+  /** Bu mekânı öneren TOPLAM kullanıcı sayısı (durumdan bağımsız). Eski yanıtlarda yok → 1. */
+  requestCount?: number;
 }
 export interface PlaceRequestPage { requests: PlaceRequestRow[]; total: number; page: number; pages: number }
 
