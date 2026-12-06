@@ -25,6 +25,11 @@ const ERRORS = Object.freeze({
   ORIGIN_INVALID: { error: 'Güvenlik doğrulaması başarısız. Sayfayı yenileyip tekrar deneyin.', code: 'ORIGIN_INVALID' },
   CSRF_INVALID: { error: 'Güvenlik doğrulaması başarısız. Sayfayı yenileyip tekrar deneyin.', code: 'CSRF_INVALID' },
   SUSPENDED: { error: 'Hesabınız askıya alınmıştır.' },
+  // #559: şifre adımını geçmiş ama 2FA'yı tamamlamamış ADMIN oturumu.
+  MFA_REQUIRED: {
+    error: 'Bu işlem için iki adımlı doğrulamayı tamamlamanız gerekiyor.',
+    code: 'MFA_REQUIRED',
+  },
   EMAIL_NOT_VERIFIED: {
     error: 'Paneli kullanabilmek için e-posta adresinizi doğrulamanız gerekiyor. Gelen kutunuzdaki bağlantıya tıklayın ya da yeni bir doğrulama e-postası isteyin.',
     code: 'EMAIL_NOT_VERIFIED',
@@ -42,6 +47,21 @@ const EMAIL_UNVERIFIED_ALLOWED = Object.freeze([
   'POST /api/auth/resend-verification',
 ]);
 
+// #559: 2FA'sı doğrulanmamış (mfaVerifiedAt boş) ADMIN çerez oturumunun erişebildiği TEK uçlar:
+// oturumu okuma, YALNIZCA bu oturumdan çıkış ve 2FA doğrulama/kurulum adımları. Geri kalan
+// HER uç (admin dışı olanlar dahil: hesap silme, profil, mesaj...) 403 MFA_REQUIRED. Aksi halde
+// şifreyi ele geçiren biri 2FA olmadan hesabı silebilir/değiştirebilirdi.
+// `logout-all` BİLEREK yok: kullanıcının 2FA'lı diğer oturumlarını da kapatır.
+// Not: `POST /api/auth/web/logout` bu middleware'den geçmez (controller oturumu kendisi çözer).
+const ADMIN_MFA_PENDING_ALLOWED = Object.freeze([
+  'GET /api/auth/web/session',
+  'POST /api/auth/web/logout',
+  'POST /api/admin/login/web/mfa',
+  'POST /api/admin/login/web/mfa/enroll/start',
+  'POST /api/admin/login/web/mfa/enroll/confirm',
+  'POST /api/admin/login/web/mfa/enroll/activate',
+]);
+
 function requestSignature(req) {
   const pathOnly = String(req.originalUrl || req.url || '').split('?')[0].replace(/\/+$/, '');
   return `${String(req.method).toUpperCase()} ${pathOnly}`;
@@ -52,6 +72,9 @@ function requestSignature(req) {
 // bırakılmış bir sekme oturumu hiç düşürmez.
 const NO_TOUCH_REQUESTS = Object.freeze([
   'GET /api/notifications/unread-count',
+  // #547: web admin menü rozetleri (bekleyen başvuru/şikâyet/yer talebi) — 30 dk'lık admin
+  // boşta kalma süresini yoklama uzatmamalı.
+  'GET /api/admin/badge-counts',
 ]);
 
 /** Saf karar: bu istek oturumun boşta kalma süresini uzatmalı mı? */
@@ -67,6 +90,13 @@ function requiresVerifiedEmail(user, req) {
   // HEAD, GET ile aynı ucu okur.
   const asGet = sig.replace(/^HEAD /, 'GET ');
   return !EMAIL_UNVERIFIED_ALLOWED.includes(sig) && !EMAIL_UNVERIFIED_ALLOWED.includes(asGet);
+}
+
+/** Saf karar: bu çerezli istek 2FA tamamlanmadığı için reddedilmeli mi? (#559) */
+function requiresAdminMfa(user, session, req) {
+  if (!user || user.role !== 'ADMIN' || (session && session.mfaVerifiedAt)) return false;
+  const sig = requestSignature(req).replace(/^HEAD /, 'GET ');
+  return !ADMIN_MFA_PENDING_ALLOWED.includes(sig);
 }
 
 function getSessionCookie(req) {
@@ -152,6 +182,13 @@ async function authenticateWithCookie(req, res, next) {
 
   if (enforceWriteGuards(req, res, session)) return undefined;
 
+  if (requiresAdminMfa(user, session, req)) {
+    logSecurityEvent(EVENTS.ADMIN_MFA_GATE_REJECTED, {
+      userId: user.id, ip: req.ip, path: req.path, method: req.method, requestId: req.id,
+    });
+    return res.status(403).json(ERRORS.MFA_REQUIRED);
+  }
+
   if (requiresVerifiedEmail(user, req)) {
     return res.status(403).json(ERRORS.EMAIL_NOT_VERIFIED);
   }
@@ -179,6 +216,8 @@ module.exports = {
   authenticateWithCookie,
   requireWebSession,
   requiresVerifiedEmail,
+  requiresAdminMfa,
+  ADMIN_MFA_PENDING_ALLOWED,
   shouldTouchSession,
   EMAIL_UNVERIFIED_ALLOWED,
   NO_TOUCH_REQUESTS,

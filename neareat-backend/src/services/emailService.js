@@ -46,10 +46,13 @@ const BRAND = {
 
 // Web panelini kullanan roller: e-posta doğrulama ve şifre sıfırlama bağlantıları bu roller
 // için panele (/panel/...) gider; USER mevcut uygulama ara sayfalarına (neareat://).
-// ADMIN Faz 2'ye (web admin girişi + 2FA) kadar mevcut akışta kalır: panel girişi admini
-// reddettiği için bağlantı çıkmaz sokağa giderdi. PUBLIC_WEB_ORIGIN tanımlı değilse
-// (geliştirme) mevcut bağlantıya düşülür — üretimde validateEnv zorunlu kılar.
+// PUBLIC_WEB_ORIGIN tanımlı değilse (geliştirme) mevcut bağlantıya düşülür — üretimde
+// validateEnv zorunlu kılar.
 const PANEL_ROLES = ['RESTAURANT'];
+// Faz 2 (#547): ADMIN'in ŞİFRE SIFIRLAMA bağlantısı da panele gider (web admin girişi var).
+// E-posta DOĞRULAMA bağlantısı admin için değişmedi: admin hesabı `admin:create` komutuyla
+// açılır ve admin uçları e-posta doğrulamasına bakmaz; panel doğrulama sayfası restoran içindir.
+const PANEL_RESET_ROLES = ['RESTAURANT', 'ADMIN'];
 
 // E-posta doğrulama maili (token'lı link, 24 saat geçerli).
 // RESTAURANT e-posta doğrulamasını web panelinde yapar (/panel/eposta-dogrula); USER için
@@ -79,10 +82,10 @@ async function sendVerificationEmail(email, displayName, token, { role } = {}) {
   }, 'Doğrulama e-postası gönderimi');
 }
 
-// Şifre sıfırlama maili (token'lı link, 1 saat geçerli). Rol ayrımı: PANEL_ROLES.
+// Şifre sıfırlama maili (token'lı link, 1 saat geçerli). Rol ayrımı: PANEL_RESET_ROLES.
 function buildPasswordResetLink(token, role) {
   const webOrigin = getPublicWebOrigin();
-  if (webOrigin && PANEL_ROLES.includes(role)) {
+  if (webOrigin && PANEL_RESET_ROLES.includes(role)) {
     return `${webOrigin}/panel/sifre-sifirla?token=${encodeURIComponent(token)}`;
   }
   return `${BASE_URL}/reset-password?token=${token}`;
@@ -126,6 +129,23 @@ async function sendWelcomeEmail(email, displayName) {
       note: 'İyi keşifler! Aklına takılan olursa bu e-postayı yanıtlaman yeterli.',
     }),
   }, 'Hoş geldin e-postası gönderimi');
+}
+
+// Admin 2FA kayıt / yeniden kurulum kodu (#548). Kod 6 hane, 10 dk geçerli, tek kullanımlık.
+// Bağlantı YOK: kod yalnızca açık olan panel oturumuna girilir (e-postadaki bir bağlantı,
+// e-postayı ele geçiren birine 2FA kurulumunu tek tıkla verirdi).
+async function sendAdminMfaCodeEmail(email, displayName, code) {
+  await sendWithTimeout({
+    from: FROM,
+    to: [email],
+    subject: 'Eatlas yönetici doğrulama kodu',
+    html: renderEmail({
+      preheader: 'İki adımlı doğrulama kurulumu için tek kullanımlık kodunuz.',
+      heading: 'Yönetici doğrulama kodu',
+      lead: `Merhaba ${escapeHtml(displayName)}, Eatlas yönetim panelinde iki adımlı doğrulama kurulumu için kodunuz: <strong style="font-size:22px;letter-spacing:4px">${escapeHtml(code)}</strong>`,
+      note: 'Bu kod <strong>10 dakika</strong> geçerlidir ve yalnızca bir kez kullanılabilir. Bu işlemi siz başlatmadıysanız şifrenizi hemen değiştirin.',
+    }),
+  }, 'Admin 2FA kodu e-postası gönderimi');
 }
 
 /**
@@ -184,4 +204,5 @@ function escapeHtml(str) {
 
 module.exports = {
   sendVerificationEmail, sendPasswordResetEmail, sendWelcomeEmail, buildPasswordResetLink, buildVerificationLink,
+  sendAdminMfaCodeEmail,
 };

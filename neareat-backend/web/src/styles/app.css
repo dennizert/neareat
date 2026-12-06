@@ -50,3 +50,29 @@ button.nav-link { width: 100%; background: none; border: 0; font: inherit; curso
 .review { padding: var(--space-4) 0; border-bottom: 1px solid var(--border); }
 .review:last-child { border-bottom: 0; }
 .reply { margin-top: var(--space-3); padding: var(--space-3); border-left: 3px solid var(--btn-primary-bg); background: var(--bg-subtle); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
+
+/* ─── Faz 2 admin ─────────────────────────────────────────────────────────── */
+/* Kurtarma kodları: 2 sütun, telefonda da sığar (kod ~11 karakter, mono). */
+.recovery-codes { list-style: none; margin: 0; padding: var(--space-3); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-4);
+  background: var(--bg-subtle); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.recovery-codes li { font-size: var(--fs-sm); overflow-wrap: anywhere; }
+/* QR her temada beyaz zemin üzerinde (okunabilirlik). */
+.qr-box { display: flex; justify-content: center; padding: var(--space-3); background: #fff; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.manual-key { font-family: var(--font-mono); font-size: var(--fs-sm); letter-spacing: .08em; overflow-wrap: anywhere; }
+/* Levha görüntüleyici: aynı origin ham uç (#550). */
+.doc-viewer { display: block; width: 100%; min-height: 360px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-subtle); }
+.doc-image { display: block; max-width: 100%; max-height: 480px; margin: 0 auto; border-radius: var(--radius-sm); }
+/* Tablo kendi kabında yatay kayar; sayfa kaymaz (390px). */
+.scroll-x { overflow-x: auto; max-width: 100%; }
+.pre-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.btn-link { background: none; border: 0; padding: 0; font: inherit; color: var(--text-link); cursor: pointer; text-decoration: underline; }
+.session-warning { position: sticky; top: 0; z-index: 5; margin-bottom: var(--space-4); }
+
+/* #553: başvuru formunda PDF seçilince belge simgesi (flex içinde boyutsuz SVG 0 px kalıyordu). */
+.doc-icon { display: inline-flex; flex: none; width: 48px; height: 48px; color: var(--text-secondary); }
+.doc-icon svg { width: 100%; height: 100%; }
+
+/* #551: toast simgesi boyutsuz çiziliyordu (~200 px) ve kutu birincil düğmeleri örtüp tıklamayı
+   yakalıyordu. Simge sabit boyutta; toast bölgesi tıklamaları geçirir (toast'larda eylem yok). */
+.toast-region { pointer-events: none; }
+.toast svg { flex: none; width: 20px; height: 20px; }

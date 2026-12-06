@@ -236,14 +236,10 @@ describe('metrikler', () => {
   });
 });
 
-describe('seedAdmin', () => {
-  it('admin zaten varsa 409', async () => {
-    prisma.user.findFirst.mockResolvedValue({ id: 'mevcut' });
-    await expectHttpError(svc.seedAdmin({ email: 'a@b.c', password: 'p', displayName: 'A' }), 409);
-    expect(prisma.user.create).not.toHaveBeenCalled();
-  });
-
-  it('eksik alan 400', async () => {
-    await expectHttpError(svc.seedAdmin({ email: 'a@b.c' }), 400);
+// Faz 2 kararı (#549): seedAdmin kaldırıldı (yerine `admin:create` komutu, adminOpsService).
+// Önceki iki test (409 / 400) bilinçli olarak bununla değiştirildi — PR açıklamasında.
+describe('seedAdmin kaldırıldı', () => {
+  it('servis seedAdmin dışa vermez', () => {
+    expect(svc.seedAdmin).toBeUndefined();
   });
 });

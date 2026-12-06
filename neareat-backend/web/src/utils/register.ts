@@ -88,8 +88,8 @@ export function conflictTarget(message: string): { step: number; field: keyof Re
   return null;
 }
 
-/** 5 MB JSON gövde sınırı (backend `express.json({limit:'5mb'})`). */
-export const BODY_LIMIT_BYTES = 5 * 1024 * 1024;
+/** Kayıt ucunun JSON gövde sınırı: 7 MB (#558; 5 MB levha base64 ≈ 6,7 MB). */
+export const BODY_LIMIT_BYTES = 7 * 1024 * 1024;
 export function payloadFitsBodyLimit(p: RegisterRestaurantPayload): boolean {
   return new Blob([JSON.stringify(p)]).size < BODY_LIMIT_BYTES;
 }

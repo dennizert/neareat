@@ -142,7 +142,7 @@ const adminLoginLimiter = rateLimit({
   max: 10,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: 'Çok fazla giriş denemesi, 15 dakika sonra tekrar deneyin' },
+  message: { error: 'Çok fazla giriş denemesi, 15 dakika sonra tekrar deneyin', code: 'RATE_LIMITED' },
 });
 
 // authLimiter yalnızca KİMLİK BİLGİSİ alan POST uçlarına (#534 düzeltme turu, madde 3).
@@ -161,11 +161,20 @@ const CREDENTIAL_POST_PATHS = [
   '/api/restaurant-account/register',
 ];
 app.post(CREDENTIAL_POST_PATHS, authLimiter);
-app.use('/api/admin/login', adminLoginLimiter);
+// #561: IP sınırı YALNIZCA şifre adımlarına (mobil + web). 2FA/kurulum uçları (`/login/web/mfa*`)
+// kendi sayaçlarıyla korunur (oturum başına 5, hesap başına 10/15 dk, e-posta kodu 5 deneme +
+// saatlik gönderim sınırı); önek eşleşmesiyle aynı 10'luk kovayı paylaşmaları meşru bir ilk
+// kurulumu + birkaç yazım hatasını 15 dk kilitliyordu.
+app.post(['/api/admin/login', '/api/admin/login/web'], adminLoginLimiter);
 app.use('/api', apiLimiter);
 
 // Auth endpoint'leri küçük body, profil/fotoğraf yüklemeleri büyük olabilir
 app.use('/api/auth', express.json({ limit: '10kb' }));
+// Admin giriş/2FA uçları (#548) yalnızca kısa alanlar alır.
+app.use('/api/admin/login', express.json({ limit: '10kb' }));
+// #550: vergi levhası 5 MB'a kadar (JPEG/PNG/PDF) — base64 ~%33 büyütür; 5 MB'lık bir levhanın
+// sınırı genel 5 MB gövde sınırına takılıp 413 yerine anlaşılır 400 alabilmesi için bu uçta 7 MB.
+app.post('/api/restaurant-account/register', express.json({ limit: '7mb' }));
 app.use(express.json({ limit: '5mb' }));
 
 // ─── Input sanitizasyonu — body parse'dan hemen sonra ───────────────────────

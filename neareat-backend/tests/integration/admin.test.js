@@ -14,7 +14,7 @@
  * - DELETE /api/admin/reviews/:id
  * - GET  /api/admin/reports
  * - PUT  /api/admin/reports/:id
- * - POST /api/admin/seed
+ * - POST /api/admin/seed (kaldırıldı → 404)
  *
  * Prisma, Firebase, Redis and Google Places are mocked — no real DB required.
  */
@@ -830,77 +830,28 @@ describe('PUT /api/admin/reports/:id', () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// POST /api/admin/seed
+// POST /api/admin/seed — KALDIRILDI (Faz 2 kararı, #549). Önceki 5 seed testi bilinçli olarak
+// bu 404 testleriyle değiştirildi ("testler değişmez" kuralına istisna, PR açıklamasında).
 // ═══════════════════════════════════════════════════════════════════════════════
 
-describe('POST /api/admin/seed', () => {
-  const SEED_SECRET = 'test-seed-secret-value';
+describe('POST /api/admin/seed (kaldırıldı)', () => {
+  afterEach(() => { delete process.env.ADMIN_SEED_SECRET; });
 
-  beforeEach(() => {
-    process.env.ADMIN_SEED_SECRET = SEED_SECRET;
-  });
-
-  afterEach(() => {
-    delete process.env.ADMIN_SEED_SECRET;
-  });
-
-  it('should create admin if no admin exists and secret is valid', async () => {
-    mockPrisma.user.findFirst.mockResolvedValue(null); // no admin yet
-    mockPrisma.user.create.mockResolvedValue({
-      id: 'new-admin-id',
-      email: 'newadmin@neareat.com',
-      displayName: 'New Admin',
-      role: 'ADMIN',
-    });
+  it('ADMIN_SEED_SECRET tanımlı ve doğru olsa bile 404, admin oluşturulmaz', async () => {
+    process.env.ADMIN_SEED_SECRET = 'test-seed-secret-value';
+    mockPrisma.user.findFirst.mockResolvedValue(null);
 
     const res = await request(app)
       .post('/api/admin/seed')
-      .set('x-seed-secret', SEED_SECRET)
+      .set('x-seed-secret', 'test-seed-secret-value')
       .send({ email: 'newadmin@neareat.com', password: 'SecurePass123!', displayName: 'New Admin' });
 
-    expect(res.status).toBe(201);
-    expect(res.body.role).toBe('ADMIN');
-    expect(res.body.email).toBe('newadmin@neareat.com');
+    expect(res.status).toBe(404);
+    expect(mockPrisma.user.create).not.toHaveBeenCalled();
   });
 
-  it('should return 409 if admin already exists', async () => {
-    mockPrisma.user.findFirst.mockResolvedValue(testAdminUser); // admin exists
-
-    const res = await request(app)
-      .post('/api/admin/seed')
-      .set('x-seed-secret', SEED_SECRET)
-      .send({ email: 'anyadmin@neareat.com', password: 'SecurePass123!', displayName: 'Any Admin' });
-
-    expect(res.status).toBe(409);
-    expect(res.body.error).toBeDefined();
-  });
-
-  it('should return 403 when wrong seed secret is provided', async () => {
-    const res = await request(app)
-      .post('/api/admin/seed')
-      .set('x-seed-secret', 'wrong-secret')
-      .send({ email: 'admin@neareat.com', password: 'SecurePass123!', displayName: 'Admin' });
-
-    expect(res.status).toBe(403);
-  });
-
-  it('should return 503 when ADMIN_SEED_SECRET env var is not set', async () => {
-    delete process.env.ADMIN_SEED_SECRET;
-
-    const res = await request(app)
-      .post('/api/admin/seed')
-      .set('x-seed-secret', 'any-secret')
-      .send({ email: 'admin@neareat.com', password: 'SecurePass123!', displayName: 'Admin' });
-
-    expect(res.status).toBe(503);
-  });
-
-  it('should return 400 when required fields are missing', async () => {
-    const res = await request(app)
-      .post('/api/admin/seed')
-      .set('x-seed-secret', SEED_SECRET)
-      .send({ email: 'admin@neareat.com' }); // missing password and displayName
-
-    expect(res.status).toBe(400);
+  it('env yokken de 404', async () => {
+    const res = await request(app).post('/api/admin/seed').send({});
+    expect(res.status).toBe(404);
   });
 });

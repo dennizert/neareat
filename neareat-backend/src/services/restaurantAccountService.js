@@ -22,6 +22,7 @@
 const bcrypt = require('bcryptjs');
 const prisma = require('../utils/prisma');
 const { HttpError } = require('../utils/httpError');
+const { validateTaxCertificate } = require('../utils/fileSignature'); // #550
 const { isRestaurantActive } = require('../utils/premiumCheck');
 const { signToken } = require('../utils/jwt');
 const { randomUUID } = require('crypto');
@@ -110,6 +111,10 @@ async function registerRestaurant(input, { issueToken = true } = {}) {
   if (!/^\d{10}$/.test(taxNumber)) {
     throw new HttpError(400, { error: 'Vergi numarası 10 haneli olmalıdır.' });
   }
+  // #550: levha türü içerikten (dosya imzası) doğrulanır — JPEG/PNG/PDF, en çok 5 MB.
+  // Saklanan değer içerikten tespit edilen türle yeniden yazılmış data URL'dir.
+  const certificate = validateTaxCertificate(taxCertificateData);
+  if (!certificate.ok) throw new HttpError(400, { error: certificate.error });
 
   const existingEmail = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
   if (existingEmail) throw new HttpError(409, { error: 'Bu e-posta zaten kayıtlı' });
@@ -137,7 +142,7 @@ async function registerRestaurant(input, { issueToken = true } = {}) {
           phone, contactEmail, address, businessCategory,
           placeId: placeId || null, placeName: placeName || null,
           placeAddress: placeAddress || null, placePhotoUrl: placePhotoUrl || null,
-          taxCertificateData: taxCertificateData || null,
+          taxCertificateData: certificate.value,
           status: 'PENDING',
         },
       },

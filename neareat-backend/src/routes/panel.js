@@ -52,7 +52,9 @@ function buildPanelCspDirectives(env = process.env) {
       'https://maps.googleapis.com', 'https://*.googleusercontent.com', 'https://*.gstatic.com',
     ]),
     connectSrc: withStore(["'self'", GIS]),
-    frameSrc: [GIS],
+    // 'self': admin levha görüntüleyici (#550) PDF'i aynı origin'deki ham belge ucundan
+    // (`/api/admin/restaurants/:id/certificate/file`) iframe ile gömer. Başka origin açılmaz.
+    frameSrc: ["'self'", GIS],
     frameAncestors: ["'none'"],
     objectSrc: ["'none'"],
     baseUri: ["'self'"],

@@ -14,6 +14,10 @@ npm run build      # → web/dist (varlık yolları /panel/ ile başlar)
 Yerel geliştirmede backend `PUBLIC_WEB_ORIGIN=http://localhost:5173` ile çalışmalı (CSRF/Origin kontrolü).
 Farklı backend adresi: `EATLAS_BACKEND_URL=http://localhost:4000 npm run dev`.
 
+Uçtan uca (gerçek Chromium + gerçek Postgres, derlenmiş panel): backend'de `npm run build && npm run test:e2e:web`.
+Restoran yolculuğu (#533) ve admin yolculukları (#556: 2FA kaydı → onay → askı, kurtarma kodu,
+2FA kapısı, boşta kalma) ile tohum kullanımı: [`tests/e2e/README.md`](../tests/e2e/README.md) → "Web paneli E2E".
+
 ## Yapı
 
 - `src/api/client.ts` — **tek sözleşme noktası**: axios (`withCredentials`), web oturumu uçları,
