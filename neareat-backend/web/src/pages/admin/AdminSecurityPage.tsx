@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../../components/AuthLayout';
 import { Alert } from '../../components/Feedback';
@@ -11,7 +11,7 @@ import { classifyMfaError, regenerateRecoveryCodes } from '../../api/admin';
 import { getErrorMessage } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
 import { useAdminCountsStore } from '../../store/adminCountsStore';
-import { setRemainingRecoveryCodes } from '../../utils/adminMfa';
+import { isLowRecovery } from '../../utils/adminMfa';
 import { toast } from '../../store/toastStore';
 
 /** `/panel/admin/hesap-guvenligi` (FAZ2-ANALIZ §3-C). */
@@ -20,6 +20,10 @@ export default function AdminSecurityPage() {
   const clear = useSessionStore((s) => s.clear);
   const logoutAll = useSessionStore((s) => s.logoutAll);
   const resetCounts = useAdminCountsStore((s) => s.reset);
+  const remaining = useAdminCountsStore((s) => s.recoveryCodesRemaining);
+  const setRemaining = useAdminCountsStore((s) => s.setRecoveryCodesRemaining);
+  const loadMfaSummary = useAdminCountsStore((s) => s.loadMfaSummary);
+  useEffect(() => { loadMfaSummary(); }, [loadMfaSummary]);
   const navigate = useNavigate();
 
   // Kurtarma kodu yenileme
@@ -45,7 +49,7 @@ export default function AdminSecurityPage() {
     setRegenError(null);
     try {
       const r = await regenerateRecoveryCodes(code);
-      setRemainingRecoveryCodes(null);
+      setRemaining(r.recoveryCodes.length);
       setNewCodes(r.recoveryCodes);
       setRegenCode('');
     } catch (err) {
@@ -81,6 +85,12 @@ export default function AdminSecurityPage() {
 
       <section className="card section" aria-labelledby="sec-codes">
         <h2 id="sec-codes" className="card-title">Kurtarma kodları</h2>
+        <p className="row" style={{ marginTop: 'var(--space-2)' }} aria-live="polite">
+          {remaining == null ? <span className="subtle">Kalan kod sayısı yükleniyor…</span> : (
+            <span className={`badge ${isLowRecovery(remaining) ? 'badge-danger' : 'badge-success'} no-dot`}>{remaining} kurtarma kodu kaldı</span>
+          )}
+          {isLowRecovery(remaining) && <span className="subtle">Kodlarınız azaldı; yenilerini üretin.</span>}
+        </p>
         {newCodes ? (
           <div style={{ marginTop: 'var(--space-3)' }}>
             <RecoveryCodesPanel codes={newCodes} account={user?.email} continueLabel="Tamam" onContinue={() => { setNewCodes(null); toast('Yeni kurtarma kodları etkin.', 'success'); }} />
@@ -102,7 +112,7 @@ export default function AdminSecurityPage() {
               mode="reenroll"
               account={user?.email}
               onDone={({ otherSessionsRevoked }) => { setReenrolling(false); toast(`Yeni doğrulama uygulaması etkin.${otherSessionsRevoked ? ' Diğer web oturumlarınız kapatıldı.' : ''}`, 'success'); }}
-              onSessionGone={() => clear('expired')}
+              onSessionGone={() => clear('mfaReset')}
               onCancel={() => setReenrolling(false)}
             />
           </div>

@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { axiosError, renderRoute, signIn, signOut } from '../../test/render';
 import { adminSession, renderApp, signInAdmin } from '../../test/admin';
 import { useSessionStore } from '../../store/sessionStore';
+import { useToastStore } from '../../store/toastStore';
 
 vi.mock('../../api/admin', async (orig) => {
   const real = await orig<typeof import('../../api/admin')>();
@@ -17,6 +18,7 @@ vi.mock('../../api/admin', async (orig) => {
     activateEnrollment: vi.fn(),
     regenerateRecoveryCodes: vi.fn(),
     getBadgeCounts: vi.fn().mockResolvedValue({ pendingRestaurants: 0, pendingReports: 0, pendingPlaceRequests: 0 }),
+    getMfaSummary: vi.fn().mockResolvedValue({ enabled: true, enabledAt: null, recoveryCodesRemaining: 10 }),
     // Kabuk içindeki sayfalar ağa çıkmasın.
     getMetrics: vi.fn().mockRejectedValue(new Error('x')),
     getStats: vi.fn().mockRejectedValue(new Error('x')),
@@ -43,7 +45,8 @@ import LoginPage from '../LoginPage';
 import { QrCode, groupKey } from '../../components/QrCode';
 import { OtpInput } from '../../components/OtpInput';
 import { recordActivity, resetActivity } from '../../utils/sessionTimer';
-import { markCodesPending, hasCodesPending, setRemainingRecoveryCodes } from '../../utils/adminMfa';
+import { markCodesPending, hasCodesPending } from '../../utils/adminMfa';
+import { RETRY_AFTER_S } from './AdminTotpPage';
 
 const URI = 'otpauth://totp/Eatlas:yonetici%40eatlastr.com?secret=JBSWY3DPEHPK3PXPJBSWY3DP&issuer=Eatlas';
 const CODES = Array.from({ length: 10 }, (_, i) => `ABCD-EF${String(i).padStart(2, '0')}`);
@@ -135,7 +138,7 @@ describe('Admin girişi → kurulum → kurtarma kodları', () => {
     vi.mocked(admin.loginAdminWeb).mockResolvedValue(adminSession('enroll'));
     vi.mocked(admin.startEnrollment).mockResolvedValue({ expiresInSeconds: 600 });
     vi.mocked(admin.confirmEnrollment).mockResolvedValue({ otpauthUri: URI, manualEntryKey: 'JBSW Y3DP EHPK 3PXP JBSW Y3DP' });
-    vi.mocked(admin.activateEnrollment).mockResolvedValue({ recoveryCodes: CODES, otherSessionsRevoked: false });
+    vi.mocked(admin.activateEnrollment).mockResolvedValue({ recoveryCodes: CODES, otherSessionsRevoked: false, sessionRefreshed: true });
     renderApp('/admin/giris?donus=%2Fadmin%2Fkullanicilar');
     fireEvent.change(screen.getByLabelText('E-posta'), { target: { value: 'Yonetici@eatlastr.com' } });
     fireEvent.change(screen.getByLabelText('Şifre'), { target: { value: 'secret123' } });
@@ -164,6 +167,51 @@ describe('Admin girişi → kurulum → kurtarma kodları', () => {
     await waitFor(() => expect(loc()).toBe('/admin/kullanicilar'));
     expect(hasCodesPending()).toBe(false);
     expect(screen.queryByText('ABCD-EF00')).toBeNull();
+  });
+
+  it('activate 200 + oturum yenilemesi başarısız → kodlar YİNE gösterilir, ayrı uyarı', async () => {
+    signInAdmin('enroll');
+    vi.mocked(admin.startEnrollment).mockResolvedValue({ expiresInSeconds: 600 });
+    vi.mocked(admin.confirmEnrollment).mockResolvedValue({ otpauthUri: URI, manualEntryKey: 'JBSWY3DP' });
+    vi.mocked(admin.activateEnrollment).mockResolvedValue({ recoveryCodes: CODES, otherSessionsRevoked: false, sessionRefreshed: false });
+    renderApp('/admin/2fa-kurulum');
+    fireEvent.click(await screen.findByRole('button', { name: 'Kodu gönder' }));
+    await screen.findByLabelText('E-posta kodu');
+    typeOtp('E-posta kodu', '123456');
+    await screen.findByRole('img', { name: 'İki adımlı doğrulama QR kodu' });
+    typeOtp('Uygulamadaki 6 haneli kod', '654321');
+    expect(await screen.findByRole('list', { name: 'Kurtarma kodları' })).toBeInTheDocument();
+    expect(screen.getByText('Oturum bilgisi yenilenemedi.')).toBeInTheDocument();
+    expect(hasCodesPending()).toBe(true);
+  });
+
+  it('ilk kurulumda PASSWORD_INVALID/PASSWORD_REQUIRED görünür hata + oturum yenilenir; istek sürerken tekrar tıklanamaz', async () => {
+    signInAdmin('enroll');
+    let release: (v: unknown) => void = () => {};
+    vi.mocked(admin.startEnrollment).mockImplementationOnce(() => new Promise((_r, rej) => { release = rej; }));
+    vi.mocked(client.fetchSession).mockResolvedValue(adminSession('required'));
+    renderApp('/admin/2fa-kurulum');
+    const btn = await screen.findByRole('button', { name: 'Kodu gönder' });
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    expect(admin.startEnrollment).toHaveBeenCalledTimes(1);
+    await act(async () => { release(axiosError(400, { code: 'PASSWORD_REQUIRED' })); });
+    await waitFor(() => expect(loc()).toBe('/admin/2fa'));
+    expect(useToastStore.getState().items.some((t) => /zaten etkin/.test(t.message))).toBe(true);
+  });
+
+  it('kurulumda 5. hatalı deneme (401) → tek bildirim: "çok fazla hatalı deneme"', async () => {
+    signInAdmin('enroll');
+    vi.mocked(admin.startEnrollment).mockResolvedValue({ expiresInSeconds: 600 });
+    vi.mocked(admin.confirmEnrollment).mockRejectedValueOnce(axiosError(401, { code: 'WEB_SESSION_INVALID' }));
+    renderApp('/admin/2fa-kurulum');
+    fireEvent.click(await screen.findByRole('button', { name: 'Kodu gönder' }));
+    await screen.findByLabelText('E-posta kodu');
+    typeOtp('E-posta kodu', '000000');
+    await waitFor(() => expect(loc()).toMatch(/^\/admin\/giris/));
+    expect(screen.getByText('Çok fazla hatalı doğrulama denemesi.')).toBeInTheDocument();
+    expect(screen.queryByText('Oturumunuz sona erdi.')).toBeNull();
   });
 
   it('kodlar onaylanmadan sayfa yenilenirse kodlar gösterilmez, Hesap güvenliği önerilir', async () => {
@@ -218,14 +266,14 @@ describe('Admin girişi → kurulum → kurtarma kodları', () => {
 describe('TOTP ve kurtarma kodu', () => {
   it('doğru kod → dönüş yolu', async () => {
     signInAdmin('required');
-    vi.mocked(admin.verifyMfa).mockResolvedValue({ usedRecoveryCode: false, recoveryCodesRemaining: null });
+    vi.mocked(admin.verifyMfa).mockResolvedValue({ usedRecoveryCode: false, recoveryCodesRemaining: null, sessionRefreshed: true });
     renderApp('/admin/2fa?donus=%2Fadmin%2Floglar');
     typeOtp('Doğrulama kodu', '12 34-56');
     await waitFor(() => expect(loc()).toBe('/admin/loglar'));
     expect(admin.verifyMfa).toHaveBeenCalledWith({ code: '123456' });
   });
 
-  it('yanlış kod → aria-live hata + kalan deneme + saat ipucu; 429 ACCOUNT_LOCKED → kilit', async () => {
+  it('yanlış kod → aria-live hata + kalan deneme + saat ipucu; 429 ACCOUNT_LOCKED → giriş ekranında kilit bildirimi', async () => {
     signInAdmin('required');
     vi.mocked(admin.verifyMfa).mockRejectedValueOnce(axiosError(400, { code: 'MFA_CODE_INVALID', attemptsRemaining: 3 }));
     renderApp('/admin/2fa');
@@ -235,8 +283,23 @@ describe('TOTP ve kurtarma kodu', () => {
     expect(screen.getByText(/saatinin otomatik ayarlı/)).toBeInTheDocument();
     vi.mocked(admin.verifyMfa).mockRejectedValueOnce(axiosError(429, { code: 'ACCOUNT_LOCKED' }));
     typeOtp('Doğrulama kodu', '222222');
-    expect(await screen.findByText(/15 dakika sonra/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Doğrula' })).toBeDisabled();
+    await waitFor(() => expect(loc()).toMatch(/^\/admin\/giris/));
+    expect(screen.getByText('Hesabınız geçici olarak kilitlendi.')).toBeInTheDocument();
+  });
+
+  it('kodsuz 429 → ekran süresiz kilitli kalmaz: geri sayım sonunda yeniden açılır', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    signInAdmin('required');
+    vi.mocked(admin.verifyMfa).mockRejectedValueOnce(axiosError(429, { error: 'Çok fazla istek' }));
+    renderApp('/admin/2fa');
+    typeOtp('Doğrulama kodu', '222222');
+    const btn = await screen.findByRole('button', { name: /Tekrar dene \(\d+ sn\)/ });
+    expect(btn).toBeDisabled();
+    expect(screen.getByLabelText('Doğrulama kodu')).toBeDisabled();
+    await act(async () => { await vi.advanceTimersByTimeAsync((RETRY_AFTER_S + 1) * 1000); });
+    expect(screen.getByRole('button', { name: 'Doğrula' })).not.toBeDisabled();
+    expect(screen.getByLabelText('Doğrulama kodu')).not.toBeDisabled();
+    vi.useRealTimers();
   });
 
   it('5 hatalı deneme (401, oturum silindi) → baştan giriş mesajı', async () => {
@@ -250,7 +313,8 @@ describe('TOTP ve kurtarma kodu', () => {
 
   it('"Kurtarma kodu kullan" → kurtarma koduyla giriş, ≤3 kaldıysa kalıcı uyarı', async () => {
     signInAdmin('required');
-    vi.mocked(admin.verifyMfa).mockResolvedValue({ usedRecoveryCode: true, recoveryCodesRemaining: 2 });
+    vi.mocked(admin.verifyMfa).mockResolvedValue({ usedRecoveryCode: true, recoveryCodesRemaining: 2, sessionRefreshed: true });
+    vi.mocked(admin.getMfaSummary).mockResolvedValue({ enabled: true, enabledAt: null, recoveryCodesRemaining: 2 });
     renderApp('/admin/2fa');
     fireEvent.click(screen.getByRole('button', { name: 'Kurtarma kodu kullan' }));
     fireEvent.change(screen.getByLabelText('Kurtarma kodu'), { target: { value: ' abcd-ef01 ' } });
@@ -262,18 +326,34 @@ describe('TOTP ve kurtarma kodu', () => {
 });
 
 describe('Hesap güvenliği', () => {
+  it('kalan kod sayısı her zaman görünür (GET /admin/mfa); >3 normal, ≤3 uyarı vurgusu', async () => {
+    signInAdmin('none');
+    vi.mocked(admin.getMfaSummary).mockResolvedValue({ enabled: true, enabledAt: null, recoveryCodesRemaining: 9 });
+    const a = renderApp('/admin/hesap-guvenligi');
+    const ok = await screen.findByText('9 kurtarma kodu kaldı');
+    expect(ok).toHaveClass('badge-success');
+    expect(screen.queryByText(/kurtarma kodunuz kaldı\./)).toBeNull(); // kabuk bandı yok
+    a.unmount();
+    vi.mocked(admin.getMfaSummary).mockResolvedValue({ enabled: true, enabledAt: null, recoveryCodesRemaining: 2 });
+    renderApp('/admin/hesap-guvenligi');
+    expect(await screen.findByText('2 kurtarma kodu kaldı')).toHaveClass('badge-danger');
+    expect(await screen.findByText('2 kurtarma kodunuz kaldı.')).toBeInTheDocument(); // kabukta kalıcı bant
+  });
+
   it('kurtarma kodu yenileme TOTP ister ve kodları bir kez gösterir', async () => {
     signInAdmin('none');
-    setRemainingRecoveryCodes(1);
+    vi.mocked(admin.getMfaSummary).mockResolvedValue({ enabled: true, enabledAt: null, recoveryCodesRemaining: 1 });
     vi.mocked(admin.regenerateRecoveryCodes).mockResolvedValue({ recoveryCodes: CODES });
     renderApp('/admin/hesap-guvenligi');
     await screen.findByRole('heading', { name: 'Hesap güvenliği' });
+    expect(await screen.findByText('1 kurtarma kodu kaldı')).toBeInTheDocument();
     typeOtp('Doğrulama kodu', '123456');
     await screen.findByRole('list', { name: 'Kurtarma kodları' });
     expect(admin.regenerateRecoveryCodes).toHaveBeenCalledWith('123456');
     fireEvent.click(screen.getByLabelText('Kurtarma kodlarımı güvenli bir yere kaydettim.'));
     fireEvent.click(screen.getByRole('button', { name: 'Tamam' }));
     expect(screen.queryByRole('list', { name: 'Kurtarma kodları' })).toBeNull();
+    expect(screen.getByText('10 kurtarma kodu kaldı')).toBeInTheDocument();
   });
 
   it('yeniden kurulum şifre + e-posta kodu ister', async () => {
@@ -289,7 +369,7 @@ describe('Hesap güvenliği', () => {
     await screen.findByLabelText('E-posta kodu');
     expect(admin.startEnrollment).toHaveBeenCalledWith('secret123');
     vi.mocked(admin.confirmEnrollment).mockResolvedValue({ otpauthUri: URI, manualEntryKey: 'JBSWY3DPEHPK3PXP' });
-    vi.mocked(admin.activateEnrollment).mockResolvedValue({ recoveryCodes: [], otherSessionsRevoked: true });
+    vi.mocked(admin.activateEnrollment).mockResolvedValue({ recoveryCodes: [], otherSessionsRevoked: true, sessionRefreshed: true });
     typeOtp('E-posta kodu', '123456');
     await screen.findByRole('img', { name: 'İki adımlı doğrulama QR kodu' });
     typeOtp('Uygulamadaki 6 haneli kod', '654321');

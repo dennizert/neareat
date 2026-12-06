@@ -32,6 +32,12 @@ const STATUS_BADGE: Record<ApprovalStatus, { label: string; tone: 'warning' | 's
 const isStatus = (v: string | null): v is ApprovalStatus => v === 'PENDING' || v === 'APPROVED' || v === 'REJECTED';
 
 type Mode = 'view' | 'approve' | 'reject';
+/**
+ * #560: onay adımına geçtikten sonra bu süre dolmadan gelen "Onayla" yok sayılır. Çift tıklamanın
+ * ikinci tıklaması (ya da basılı tutulan Enter'ın tekrarı) aynı yere çizilen onay düğmesine
+ * düşüp onay adımını atlamasın.
+ */
+export const CONFIRM_ARM_MS = 400;
 
 function ReviewDialog({ row, onClose, onDone }: { row: AdminRestaurantRow; onClose: () => void; onDone: (id: string, next: ApprovalStatus) => void }) {
   const detail = useAsync(() => getRestaurantApplication(row.id), [row.id], 'Başvuru ayrıntısı yüklenemedi.');
@@ -40,11 +46,18 @@ function ReviewDialog({ row, onClose, onDone }: { row: AdminRestaurantRow; onClo
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const armedAt = useRef(0);
   const d = detail.data ?? row;
+
+  function enter(next: Mode) {
+    armedAt.current = Date.now();
+    setMode(next);
+  }
   const reasonError = touched && !reason.trim() ? 'Red nedeni zorunludur.' : null;
 
   async function submit() {
-    if (busyRef.current) return;
+    if (busyRef.current || mode === 'view') return;
+    if (Date.now() - armedAt.current < CONFIRM_ARM_MS) return;
     if (mode === 'reject' && !reason.trim()) { setTouched(true); return; }
     busyRef.current = true;
     setBusy(true);
@@ -66,24 +79,28 @@ function ReviewDialog({ row, onClose, onDone }: { row: AdminRestaurantRow; onClo
     }
   }
 
+  // #560: modal bir <form> DEĞİL ve bütün düğmeler sabit `type="button"`; görünüm ve onay
+  // adımlarının düğmeleri ayrı `key`'lerle ayrı DOM öğeleri olarak çizilir (React aynı <button>'u
+  // yeniden kullanıp tıklama sırasında türünü `submit`'e çeviremez). İstek yalnızca onay
+  // adımındaki düğmenin kendi onClick'inden gider.
   const footer = mode === 'view' ? (
     row.status === 'PENDING' ? (
       <>
-        <Button variant="danger" onClick={() => setMode('reject')}>Reddet</Button>
-        <Button variant="success" onClick={() => setMode('approve')}>Onayla</Button>
+        <Button key="view-reject" type="button" variant="danger" onClick={() => enter('reject')}>Reddet</Button>
+        <Button key="view-approve" type="button" variant="success" onClick={() => enter('approve')}>Onayla</Button>
       </>
-    ) : <Button variant="secondary" onClick={onClose}>Kapat</Button>
+    ) : <Button key="view-close" type="button" variant="secondary" onClick={onClose}>Kapat</Button>
   ) : (
     <>
-      <Button variant="secondary" disabled={busy} onClick={() => { setMode('view'); setTouched(false); }}>Geri</Button>
+      <Button key="step-back" type="button" variant="secondary" disabled={busy} onClick={() => { setMode('view'); setTouched(false); }}>Geri</Button>
       {mode === 'approve'
-        ? <Button type="submit" variant="success" loading={busy}>Onayla</Button>
-        : <Button type="submit" variant="danger" loading={busy} disabled={!reason.trim()}>Reddet</Button>}
+        ? <Button key="step-approve" type="button" variant="success" loading={busy} onClick={submit}>Onayı tamamla</Button>
+        : <Button key="step-reject" type="button" variant="danger" loading={busy} disabled={!reason.trim()} onClick={submit}>Reddet</Button>}
     </>
   );
 
   return (
-    <Dialog open title={row.businessName} onClose={() => { if (!busyRef.current) onClose(); }} onSubmit={submit} footer={footer}>
+    <Dialog open title={row.businessName} onClose={() => { if (!busyRef.current) onClose(); }} footer={footer}>
       {mode === 'approve' ? (
         <p><strong>{row.businessName}</strong> onaylanacak. Restoran panele erişir ve 1 aylık (30 günlük) deneme otomatik başlar.</p>
       ) : mode === 'reject' ? (

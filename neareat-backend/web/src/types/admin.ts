@@ -10,9 +10,11 @@ export interface MfaEnrollment { otpauthUri: string; manualEntryKey: string | nu
 /** Kurtarma kodu yenileme yanıtı. Kodlar yalnızca bir kez döner. */
 export interface RecoveryCodes { recoveryCodes: string[] }
 /** `enroll/activate`: ilk kayıtta 10 kod; yeniden kurulumda boş dizi + diğer oturumlar kapandı mı. */
-export interface EnrollmentActivation { recoveryCodes: string[]; otherSessionsRevoked: boolean }
+export interface EnrollmentActivation { recoveryCodes: string[]; otherSessionsRevoked: boolean; sessionRefreshed: boolean }
 /** `login/web/mfa`: TOTP → 204 (sayı yok); kurtarma kodu → `recoveryCodesRemaining`. */
-export interface MfaVerifyResult { usedRecoveryCode: boolean; recoveryCodesRemaining: number | null }
+export interface MfaVerifyResult { usedRecoveryCode: boolean; recoveryCodesRemaining: number | null; sessionRefreshed: boolean }
+/** `GET /admin/mfa` (#558). */
+export interface MfaSummary { enabled: boolean; enabledAt: string | null; recoveryCodesRemaining: number }
 /** `GET /admin/badge-counts` (NO_TOUCH). */
 export interface BadgeCounts { pendingRestaurants: number; pendingReports: number; pendingPlaceRequests: number }
 

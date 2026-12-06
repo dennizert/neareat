@@ -15,7 +15,7 @@ import type { WebSessionPayload } from '../types';
 import type {
   AdminJob, AdminMetrics, AdminRestaurantDetail, AdminReview, AdminStats, AdminSubscriptionRow,
   AdminUserRow, BadgeCounts, EnrollmentActivation, FunnelSummary, JobResult, LastPlayNotification, LogFilters, LogPage,
-  MfaEnrollment, MfaVerifyResult, PlaceRequestPage, PlaceRequestStatus, RecoveryCodes, ReportAction, ReportPage,
+  MfaEnrollment, MfaSummary, MfaVerifyResult, PlaceRequestPage, PlaceRequestStatus, RecoveryCodes, ReportAction, ReportPage,
   RestaurantPage, SubscriptionPage, UserPage,
 } from '../types/admin';
 import type { ApprovalStatus, UserRole } from '../types';
@@ -28,6 +28,7 @@ export const ADMIN_CONTRACT = {
   enrollConfirm: '/admin/login/web/mfa/enroll/confirm',
   enrollActivate: '/admin/login/web/mfa/enroll/activate',
   regenerateRecovery: '/admin/login/web/mfa/recovery-codes',
+  mfaSummary: '/admin/mfa',
   badgeCounts: '/admin/badge-counts',
   stats: '/admin/stats',
   metrics: '/admin/metrics',
@@ -66,6 +67,7 @@ export function taxCertificateFileUrl(restaurantId: string, download = false): s
 export type MfaErrorKind =
   | 'codeInvalid'        // 400 MFA_CODE_INVALID (+attemptsRemaining) / EMAIL_CODE_INVALID (süresi geçmiş dahil)
   | 'passwordInvalid'    // 400 PASSWORD_INVALID
+  | 'passwordRequired'   // PASSWORD_REQUIRED (doğrulanmış oturumda şifresiz enroll/start; sayaç artmaz)
   | 'enrollNotStarted'   // 400 MFA_ENROLL_NOT_STARTED
   | 'throttled'          // 429 EMAIL_THROTTLED
   | 'locked'             // 429 ACCOUNT_LOCKED (ya da kodsuz 429)
@@ -85,6 +87,7 @@ const CODE_KIND: Record<string, MfaErrorKind> = {
   MFA_CODE_INVALID: 'codeInvalid',
   EMAIL_CODE_INVALID: 'codeInvalid',
   PASSWORD_INVALID: 'passwordInvalid',
+  PASSWORD_REQUIRED: 'passwordRequired',
   MFA_ENROLL_NOT_STARTED: 'enrollNotStarted',
   EMAIL_THROTTLED: 'throttled',
   ACCOUNT_LOCKED: 'locked',
@@ -100,6 +103,7 @@ const CODE_KIND: Record<string, MfaErrorKind> = {
 const FALLBACK_MESSAGE: Record<MfaErrorKind, string> = {
   codeInvalid: 'Kod hatalı. Lütfen tekrar deneyin.',
   passwordInvalid: 'Şifre hatalı.',
+  passwordRequired: 'İki adımlı doğrulama zaten etkin. Yeniden kurmak için Hesap güvenliği sayfasını kullanın.',
   enrollNotStarted: 'Kurulum başlatılmamış ya da süresi dolmuş. Yeni kod isteyin.',
   throttled: 'Çok fazla kod istendi. Lütfen bir süre sonra tekrar deneyin.',
   locked: 'Çok fazla hatalı deneme yapıldı. Güvenliğiniz için 15 dakika sonra tekrar deneyin.',
@@ -146,14 +150,29 @@ export async function loginAdminWeb(email: string, password: string): Promise<We
 }
 
 /**
+ * POST başarılı olduktan sonra oturumu (yeni CSRF) yeniden çeker; bu ikinci adımın hatası
+ * POST'un sonucunu YUTMAZ. Sunucu işlemi zaten yaptı (kod tüketildi / 2FA etkinleşti):
+ * hata fırlatılsaydı kullanıcı tek gösterimlik kurtarma kodlarını kaybeder ya da ikinci bir
+ * kurtarma kodunu boşa harcardı. CSRF token'ı bir sonraki yazma isteğinde istemcinin
+ * CSRF yeniden deneme mekanizmasıyla tazelenir.
+ */
+async function refreshSessionQuietly(): Promise<boolean> {
+  try {
+    return (await fetchSession()) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * TOTP → 204; kurtarma kodu → 200 `{ recoveryCodesRemaining }`. İkisinde de oturum kimliği
- * yenilenir (yeni çerez + yeni CSRF) → oturum yeniden çekilir.
+ * yenilenir (yeni çerez + yeni CSRF) → oturum yeniden çekilir (hatası sonucu engellemez).
  */
 export async function verifyMfa(input: { code: string } | { recoveryCode: string }): Promise<MfaVerifyResult> {
   const { data } = await api.post(ADMIN_CONTRACT.mfa, input);
-  await fetchSession();
   const n = data && typeof data.recoveryCodesRemaining === 'number' ? data.recoveryCodesRemaining : null;
-  return { usedRecoveryCode: 'recoveryCode' in input, recoveryCodesRemaining: n };
+  const sessionRefreshed = await refreshSessionQuietly();
+  return { usedRecoveryCode: 'recoveryCode' in input, recoveryCodesRemaining: n, sessionRefreshed };
 }
 
 /** İlk kayıt: gövdesiz. Oturum içi yeniden kurulum: `{ password }`. → `{ expiresInSeconds }` (600). */
@@ -177,11 +196,16 @@ export async function confirmEnrollment(emailCode: string): Promise<MfaEnrollmen
  */
 export async function activateEnrollment(code: string): Promise<EnrollmentActivation> {
   const { data } = await api.post(ADMIN_CONTRACT.enrollActivate, { code });
-  await fetchSession();
-  return {
-    recoveryCodes: Array.isArray(data?.recoveryCodes) ? data.recoveryCodes : [],
-    otherSessionsRevoked: data?.otherSessionsRevoked === true,
-  };
+  const recoveryCodes: string[] = Array.isArray(data?.recoveryCodes) ? data.recoveryCodes : [];
+  const otherSessionsRevoked = data?.otherSessionsRevoked === true;
+  const sessionRefreshed = await refreshSessionQuietly();
+  return { recoveryCodes, otherSessionsRevoked, sessionRefreshed };
+}
+
+/** `GET /api/admin/mfa` → `{ enabled, enabledAt, recoveryCodesRemaining }` (kalan kod sayısı). */
+export async function getMfaSummary(): Promise<MfaSummary> {
+  const { data } = await api.get<MfaSummary>(ADMIN_CONTRACT.mfaSummary);
+  return { enabled: !!data?.enabled, enabledAt: data?.enabledAt ?? null, recoveryCodesRemaining: data?.recoveryCodesRemaining ?? 0 };
 }
 
 export async function regenerateRecoveryCodes(code: string): Promise<RecoveryCodes> {

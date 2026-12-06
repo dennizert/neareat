@@ -13,7 +13,9 @@ vi.mock('../../api/admin', async (orig) => {
 });
 
 import * as admin from '../../api/admin';
-import ApprovalsPage from './ApprovalsPage';
+import ApprovalsPage, { CONFIRM_ARM_MS } from './ApprovalsPage';
+
+const armed = () => new Promise((r) => setTimeout(r, CONFIRM_ARM_MS + 30));
 import { TaxCertificateViewer } from '../../components/admin/TaxCertificateViewer';
 
 const row = (p: Partial<AdminRestaurantRow> = {}): AdminRestaurantRow => ({
@@ -65,13 +67,37 @@ describe('Restoran onayları', () => {
     expect(within(dlg).getByRole('link', { name: 'Yeni sekmede aç' })).toHaveAttribute('target', '_blank');
   });
 
+  it('#560: ilk "Onayla" yalnızca onay adımını açar (istek yok); düğmeler form göndermez', async () => {
+    renderRoute(<ApprovalsPage />, { path: '/admin/onaylar', initial: '/admin/onaylar' });
+    const dlg = await openReview();
+    expect(dlg.querySelector('form')).toBeNull();
+    const first = within(dlg).getByRole('button', { name: 'Onayla' });
+    expect(first).toHaveAttribute('type', 'button');
+    fireEvent.click(first);
+    expect(admin.approveRestaurant).not.toHaveBeenCalled();
+    expect(within(dlg).getByText(/30 günlük/)).toBeInTheDocument();
+    const confirm = within(dlg).getByRole('button', { name: 'Onayı tamamla' });
+    expect(confirm).not.toBe(first); // aynı DOM öğesi yeniden kullanılmıyor
+    expect(confirm).toHaveAttribute('type', 'button');
+    // Çift tıklamanın ikinci tıklaması / Enter tekrarı aynı yere düşse de onay adımı atlanmaz.
+    fireEvent.click(confirm);
+    fireEvent.keyDown(confirm, { key: 'Enter' });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(admin.approveRestaurant).not.toHaveBeenCalled();
+    // "Geri" görünüm adımına döner, yine istek yok.
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Geri' }));
+    expect(within(dlg).getByRole('button', { name: 'Onayla' })).toBeInTheDocument();
+    expect(admin.approveRestaurant).not.toHaveBeenCalled();
+  });
+
   it('onay: modal → istek bir kez, satır kalkar, toast, rozet azalır', async () => {
     vi.mocked(admin.approveRestaurant).mockImplementation(() => new Promise((r) => setTimeout(r, 10)));
     renderRoute(<ApprovalsPage />, { path: '/admin/onaylar', initial: '/admin/onaylar' });
     const dlg = await openReview();
     fireEvent.click(within(dlg).getByRole('button', { name: 'Onayla' }));
     expect(within(dlg).getByText(/30 günlük/)).toBeInTheDocument();
-    const btn = within(dlg).getByRole('button', { name: 'Onayla' });
+    await armed();
+    const btn = within(dlg).getByRole('button', { name: 'Onayı tamamla' });
     fireEvent.click(btn);
     fireEvent.click(btn);
     await waitFor(() => expect(screen.queryByText('Kebapçı Dürüm Evi')).toBeNull());
@@ -90,6 +116,7 @@ describe('Restoran onayları', () => {
     expect(within(dlg).getByText('Red nedeni zorunludur.')).toBeInTheDocument();
     expect(within(dlg).getByRole('button', { name: 'Reddet' })).toBeDisabled();
     fireEvent.change(reason, { target: { value: 'Levha okunmuyor' } });
+    await armed();
     fireEvent.click(within(dlg).getByRole('button', { name: 'Reddet' }));
     await waitFor(() => expect(admin.rejectRestaurant).toHaveBeenCalledWith('r1', 'Levha okunmuyor'));
     await waitFor(() => expect(screen.queryByText('Kebapçı Dürüm Evi')).toBeNull());
@@ -100,7 +127,8 @@ describe('Restoran onayları', () => {
     renderRoute(<ApprovalsPage />, { path: '/admin/onaylar', initial: '/admin/onaylar' });
     const dlg = await openReview();
     fireEvent.click(within(dlg).getByRole('button', { name: 'Onayla' }));
-    fireEvent.click(within(dlg).getByRole('button', { name: 'Onayla' }));
+    await armed();
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Onayı tamamla' }));
     await waitFor(() => expect(useToastStore.getState().items[0]?.message).toBe('Bulunamadı'));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.getByText('Kebapçı Dürüm Evi', { selector: 'span' })).toBeInTheDocument();

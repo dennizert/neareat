@@ -38,11 +38,19 @@ export default function UsersPage() {
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
 
+  /**
+   * URL'yi EN GÜNCEL parametreler üzerinden günceller (#554). Gecikmeli arama zamanlayıcısı
+   * eski render'ın kapanışını taşır; React Router'ın işlevsel `setSearchParams`'ı da o render'ın
+   * `searchParams`'ını kullandığından yetmez. Bu yüzden son parametreler ve ayarlayıcı ref'te.
+   */
+  const latest = useRef({ params, setParams });
+  latest.current = { params, setParams };
   function update(next: Record<string, string | null>, resetPage = true) {
-    const p = new URLSearchParams(params);
+    const p = new URLSearchParams(latest.current.params);
     for (const [k, v] of Object.entries(next)) if (v) p.set(k, v); else p.delete(k);
     if (resetPage) p.delete('sayfa');
-    setParams(p, { replace: true });
+    latest.current.params = p; // aynı tik içindeki ikinci güncelleme de bunu görsün
+    latest.current.setParams(p, { replace: true });
   }
 
   // Arama 300 ms gecikmeyle sunucuya gider.

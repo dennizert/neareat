@@ -82,6 +82,7 @@ export default function AdminLoginPage() {
       <form className="stack" onSubmit={onSubmit} noValidate>
         {shownNotice === 'expired' && <Alert tone="warning" title="Oturumunuz sona erdi.">Güvenliğiniz için yönetici oturumu 30 dakika işlem yapılmayınca kapanır. Tekrar giriş yapın.</Alert>}
         {shownNotice === 'loggedOut' && <Alert tone="success" title="Çıkış yaptınız." />}
+        {shownNotice === 'accountLocked' && <Alert tone="danger" icon="lock" title="Hesabınız geçici olarak kilitlendi.">Çok fazla hatalı doğrulama denemesi yapıldı. 15 dakika sonra tekrar giriş yapın.</Alert>}
         {shownNotice === 'mfaReset' && <Alert tone="danger" title="Çok fazla hatalı doğrulama denemesi.">Güvenliğiniz için oturum kapatıldı. Şifrenizle baştan giriş yapın.</Alert>}
         {error && <ErrorBanner kind={error} />}
         <Field id="admin-email" label="E-posta" error={emailError ?? undefined}>

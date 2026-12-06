@@ -17,6 +17,8 @@ export type SessionStatus = 'unknown' | 'loading' | 'anonymous' | 'authenticated
 export type SessionNotice = 'expired' | 'loggedOut' | 'applicationReceived' | 'emailVerified'
   /** Admin: 2FA adımında 5 hatalı deneme → sunucu oturumu sildi; baştan giriş. */
   | 'mfaReset'
+  /** Admin: 2FA adımında hesap kilitlendi (429 ACCOUNT_LOCKED; sunucu oturumu sildi). */
+  | 'accountLocked'
   | null;
 
 interface SessionState {

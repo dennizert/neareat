@@ -10,7 +10,7 @@ import { useVisiblePolling } from '../../hooks/useVisiblePolling';
 import { getErrorMessage } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
 import { useAdminCountsStore } from '../../store/adminCountsStore';
-import { getRemainingRecoveryCodes, isLowRecovery } from '../../utils/adminMfa';
+import { isLowRecovery } from '../../utils/adminMfa';
 import { initials } from '../../utils/format';
 
 type Badge = 'applications' | 'reports' | 'placeRequests';
@@ -42,7 +42,7 @@ const BADGE_POLL_MS = 60_000;
 export function AdminShell() {
   const user = useSessionStore((s) => s.user);
   const logout = useSessionStore((s) => s.logout);
-  const { pendingApplications, pendingReports, pendingPlaceRequests, refresh, reset } = useAdminCountsStore();
+  const { pendingApplications, pendingReports, pendingPlaceRequests, recoveryCodesRemaining: remainingCodes, refresh, loadMfaSummary, reset } = useAdminCountsStore();
   const navigate = useNavigate();
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -51,9 +51,10 @@ export function AdminShell() {
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
   const name = user?.displayName || 'Yönetici';
-  const remainingCodes = getRemainingRecoveryCodes();
 
   useEffect(() => { refresh(); }, [refresh]);
+  // Kalan kurtarma kodu: her açılışta bir kez (yeni sekme/oturumda da uyarı kalıcı).
+  useEffect(() => { loadMfaSummary(); }, [loadMfaSummary]);
   useVisiblePolling(refresh, BADGE_POLL_MS);
 
   const closeDrawer = useCallback((returnFocus = true) => {
