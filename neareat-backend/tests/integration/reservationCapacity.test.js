@@ -58,7 +58,17 @@ const prisma = require('../../src/utils/prisma');
 const token = createTestToken({ id: 'u-1', email: 'u@test.com', role: 'USER' });
 const ownerToken = createTestToken({ id: 'owner-1', email: 'o@test.com', role: 'RESTAURANT' });
 
-const validBody = { placeId: 'place-1', date: '2026-12-01', time: '19:00', guestCount: 2 };
+// Tarihler sabit yazılmaz: geçmişte kalan bir tarih "Geçmiş bir tarih" 400'üne düşer ve
+// test belli bir günden sonra kendiliğinden kırılır (2026-12-01'de olduğu gibi).
+function futureDate(daysAhead) {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() + daysAhead);
+  return d.toISOString().slice(0, 10);
+}
+const DATE_A = futureDate(30);
+const DATE_B = futureDate(31);
+
+const validBody = { placeId: 'place-1', date: DATE_A, time: '19:00', guestCount: 2 };
 const restaurant = { id: 'r-1', businessName: 'Test', userId: 'owner-1', placeName: 'Test', tableCount: 2 };
 
 const createdReservation = {
@@ -195,13 +205,13 @@ describe('PUT /api/restaurant-account/info — tableCount güncelleme', () => {
 describe('PUT /api/reservations/:id — güncelleme sırasında kapasite kontrolü', () => {
   const existingReservation = {
     id: 'res-1', userId: 'u-1', restaurantId: 'r-1', placeId: 'place-1',
-    placeName: 'Test', date: '2026-12-01', time: '19:00', guestCount: 2,
+    placeName: 'Test', date: DATE_A, time: '19:00', guestCount: 2,
     status: 'PENDING',
     restaurant: { userId: 'owner-1', businessName: 'Test' },
   };
   const newReservation = {
     id: 'res-2', userId: 'u-1', restaurantId: 'r-1', placeId: 'place-1',
-    placeName: 'Test', date: '2026-12-02', time: '20:00', guestCount: 2,
+    placeName: 'Test', date: DATE_B, time: '20:00', guestCount: 2,
     status: 'PENDING',
     restaurant: { userId: 'owner-1', businessName: 'Test' },
     user: { id: 'u-1', displayName: 'User', photoUrl: null },
@@ -220,7 +230,7 @@ describe('PUT /api/reservations/:id — güncelleme sırasında kapasite kontrol
     const res = await request(app)
       .put('/api/reservations/res-1')
       .set('Authorization', `Bearer ${token}`)
-      .send({ date: '2026-12-02', time: '20:00', guestCount: 2 });
+      .send({ date: DATE_B, time: '20:00', guestCount: 2 });
     expect(res.status).toBe(409);
     expect(res.body.error).toMatch(/dolu/);
   });
@@ -230,7 +240,7 @@ describe('PUT /api/reservations/:id — güncelleme sırasında kapasite kontrol
     const res = await request(app)
       .put('/api/reservations/res-1')
       .set('Authorization', `Bearer ${token}`)
-      .send({ date: '2026-12-02', time: '20:00', guestCount: 2 });
+      .send({ date: DATE_B, time: '20:00', guestCount: 2 });
     expect(res.status).toBe(201);
   });
 
@@ -239,7 +249,7 @@ describe('PUT /api/reservations/:id — güncelleme sırasında kapasite kontrol
     const res = await request(app)
       .put('/api/reservations/res-1')
       .set('Authorization', `Bearer ${token}`)
-      .send({ date: '2026-12-02', time: '20:00', guestCount: 2 });
+      .send({ date: DATE_B, time: '20:00', guestCount: 2 });
     expect(res.status).toBe(201);
     expect(prisma.reservation.count).not.toHaveBeenCalled();
   });
@@ -287,7 +297,7 @@ describe('PUT /api/reservations/:id/status — onayda rezerve koltuk (S19-3)', (
   beforeEach(() => {
     prisma.user.findUnique.mockResolvedValue({ id: 'owner-1', role: 'RESTAURANT', isSuspended: false });
     prisma.restaurantProfile.findUnique.mockResolvedValue({ id: 'r-1', businessName: 'Test', userId: 'owner-1' });
-    prisma.reservation.findUnique.mockResolvedValue({ id: 'res-1', restaurantId: 'r-1', status: 'PENDING', guestCount: 4, date: '2026-12-01', time: '19:00', userId: 'u-1', placeName: 'Test' });
+    prisma.reservation.findUnique.mockResolvedValue({ id: 'res-1', restaurantId: 'r-1', status: 'PENDING', guestCount: 4, date: DATE_A, time: '19:00', userId: 'u-1', placeName: 'Test' });
     prisma.reservation.update.mockImplementation(({ data }) => Promise.resolve({ id: 'res-1', status: data.status, reservedSeats: data.reservedSeats ?? null }));
     // S19-1: onay/red aktif abonelik ister.
     prisma.subscription.findUnique.mockResolvedValue({
