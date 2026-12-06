@@ -95,7 +95,7 @@ async function awardStars(userId, type, description, referenceId = null, multipl
 // olsun + farming zorlaşsın): L1 0–49 · L2 50–99 · L3 100–149 · L4 150–249 · L5 250+.
 function getLevel(stars) {
   if (stars >= 250) return { level: 5, badge: 'Gastronomi Efsanesi', badgeIcon: '👑' };
-  if (stars >= 150) return { level: 4, badge: 'NearEat Elçisi',       badgeIcon: '⭐' };
+  if (stars >= 150) return { level: 4, badge: 'Eatlas Elçisi',        badgeIcon: '⭐' };
   if (stars >= 100) return { level: 3, badge: 'Restoran Uzmanı',      badgeIcon: '🏆' };
   if (stars >= 50)  return { level: 2, badge: 'Gastronomi Meraklısı', badgeIcon: '🍽️' };
   return                    { level: 1, badge: 'Yeni Kaşif',           badgeIcon: '🌱' };

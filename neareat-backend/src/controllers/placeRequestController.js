@@ -69,6 +69,7 @@ async function myRequests(req, res, next) {
 }
 
 // Admin: tüm talepleri 20'şerlik sayfalarla, opsiyonel status filtresiyle listeler.
+// Her satırda `requestCount`: o mekânı öneren toplam kullanıcı sayısı.
 async function listRequests(req, res, next) {
   try {
     const { status, page = '1' } = req.query;
@@ -86,7 +87,22 @@ async function listRequests(req, res, next) {
       prisma.placeRequest.count({ where }),
     ]);
 
-    res.json({ requests, total, page: pageNum, pages: Math.ceil(total / 20) });
+    // Her satıra o mekânın TOPLAM talep sayısı (durumdan bağımsız) eklenir: aynı mekânı
+    // kaç kullanıcının önerdiği, hangi restoranla önce iletişime geçileceğine karar verdirir.
+    // (userId, placeId) tekil olduğundan talep sayısı = öneren kullanıcı sayısıdır.
+    // Sayfada en fazla 20 mekân var → yalnızca bu mekânların satırları sayılır.
+    const placeIds = [...new Set(requests.map((r) => r.placeId))];
+    const counts = new Map();
+    if (placeIds.length) {
+      const all = await prisma.placeRequest.findMany({
+        where: { placeId: { in: placeIds } },
+        select: { placeId: true },
+      });
+      for (const { placeId } of all) counts.set(placeId, (counts.get(placeId) || 0) + 1);
+    }
+    const withCounts = requests.map((r) => ({ ...r, requestCount: counts.get(r.placeId) || 1 }));
+
+    res.json({ requests: withCounts, total, page: pageNum, pages: Math.ceil(total / 20) });
   } catch (err) {
     next(err);
   }

@@ -282,7 +282,7 @@ export default function RestaurantDetailScreen() {
     if (!detail) return;
     Alert.alert(
       'Platforma Ekle',
-      `"${detail.name}" mekanını NearEat'e eklenmesi için önermek ister misiniz?`,
+      `"${detail.name}" mekanının Eatlas'a eklenmesini önermek ister misiniz?`,
       [
         { text: 'Vazgeç', style: 'cancel' },
         {
