@@ -116,6 +116,24 @@ describe('operasyon komutları', () => {
     expect(await createCli.main(['node', 's', 'a@b.co', 'Ad'], { ask })).toBe(2);
   });
 
+  it('admin:create borudan iki satır okur (printf \'p\\np\\n\' |)', async () => {
+    const { PassThrough } = require('stream');
+    const input = new PassThrough();
+    input.end('sifre-12345\nsifre-12345\n');
+    ops.createAdmin.mockResolvedValueOnce({ ok: true, user: { email: 'a@b.co' } });
+    expect(await createCli.main(['node', 's', 'a@b.co', 'Ad'], { input, output: new PassThrough() })).toBe(0);
+    expect(ops.createAdmin).toHaveBeenCalledWith({ email: 'a@b.co', displayName: 'Ad', password: 'sifre-12345' });
+  });
+
+  it('admin:create borudan eksik girdi → açık hata, çıkış 1, admin oluşmaz', async () => {
+    const { PassThrough } = require('stream');
+    const input = new PassThrough();
+    input.end('yalniz-bir-satir\n');
+    expect(await createCli.main(['node', 's', 'a@b.co', 'Ad'], { input, output: new PassThrough() })).toBe(1);
+    expect(ops.createAdmin).not.toHaveBeenCalled();
+    expect(console.error.mock.calls.flat().join(' ')).toContain('Şifre okunamadı');
+  });
+
   it('admin:mfa-reset: kullanım 1, ADMIN değil 2, başarı 0', async () => {
     expect(await resetCli.main(['node', 's'])).toBe(1);
     ops.resetAdminMfa.mockResolvedValueOnce({ ok: false, code: 'NOT_ADMIN' });

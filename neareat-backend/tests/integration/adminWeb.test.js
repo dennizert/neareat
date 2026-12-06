@@ -206,11 +206,18 @@ describe('GET /api/auth/web/session — mfa alanı', () => {
     expect(new Date(s.body.idleExpiresAt).getTime() - clock).toBe(30 * MIN);
   });
 
-  it('yeniden kurulum yalnızca 2FA doğrulanmış oturumda; start şifresiz 400', async () => {
+  it('doğrulanmış oturumda şifresiz enroll/start → 400 PASSWORD_REQUIRED, hata sayacı ARTMAZ', async () => {
+    const { cacheSet } = require('../../src/services/redis');
     const { sid } = await enroll();
-    const res = await post('/api/admin/login/web/mfa/enroll/start', sid, {});
-    expect(res.status).toBe(400);
-    expect(res.body.code).toBe('PASSWORD_INVALID');
+    cacheSet.mockClear();
+    for (let i = 0; i < 12; i += 1) {
+      const res = await post('/api/admin/login/web/mfa/enroll/start', sid, {});
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('PASSWORD_REQUIRED');
+    }
+    // Şifre sayacı (login-fail:*) hiç yazılmadı → hesap kilitlenmez.
+    expect(cacheSet.mock.calls.some(([k]) => String(k).startsWith('login-fail:'))).toBe(false);
+    expect(emailService.sendAdminMfaCodeEmail).toHaveBeenCalledTimes(1); // yalnızca ilk kayıttaki
   });
 
   it('restoran oturumunda yanıt değişmez (mfa: none)', async () => {

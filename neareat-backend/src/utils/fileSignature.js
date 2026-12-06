@@ -36,13 +36,16 @@ const EXTENSIONS = Object.freeze({
 
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const PDF_SIG = Buffer.from('%PDF-', 'ascii');
+const PDF_HEADER_WINDOW = 1024;
 
 /** @param {Buffer} buf @returns {string|null} */
 function detectFileType(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 4) return null;
   if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return TYPES.JPEG;
   if (buf.length >= PNG_SIG.length && buf.subarray(0, PNG_SIG.length).equals(PNG_SIG)) return TYPES.PNG;
-  if (buf.length >= PDF_SIG.length && buf.subarray(0, PDF_SIG.length).equals(PDF_SIG)) return TYPES.PDF;
+  // PDF başlığı spesifikasyona göre ilk 1024 bayt içinde olabilir (başta BOM/boşluk üreten
+  // yazılımlar). Yalnızca 0. bayta bakmak geçerli PDF'leri reddederdi (inceleme 9).
+  if (buf.subarray(0, PDF_HEADER_WINDOW).indexOf(PDF_SIG) !== -1) return TYPES.PDF;
   return null;
 }
 
@@ -131,7 +134,7 @@ function decodeStoredCertificate(value) {
 function detectStoredCertificateType(value) {
   const parts = splitDataUrl(value);
   if (!parts || !parts.base64) return null;
-  const head = parts.base64.replace(/[\r\n]/g, '').slice(0, 16);
+  const head = parts.base64.replace(/[\r\n]/g, '').slice(0, 1368); // 1026 bayt: PDF başlık penceresi
   if (!isBase64(head)) return null;
   return detectFileType(Buffer.from(head, 'base64'));
 }

@@ -24,6 +24,19 @@ npm run admin:mfa-reset -- admin@ornek.com
 `MFA_ENCRYPTION_KEY` değiştirildiyse mevcut 2FA kayıtları çözülemez (panel "2FA doğrulanamadı"
 der, kurtarma kodları çalışmaya devam eder). Çözüm bu komuttur.
 
+## Hesap kilidini kaldırma (2FA / şifre hata sınırı)
+
+15 dakikada 10 hatalı 2FA ya da şifre denemesi hesabı 15 dakika kilitler (429 `ACCOUNT_LOCKED`).
+En güvenli yol beklemektir. Acil durumda kilidi Redis'ten kaldırabilirsiniz:
+
+```bash
+redis-cli DEL "login-fail:admin@ornek.com"   # şifre / genel hesap kilidi (e-posta küçük harf)
+redis-cli DEL "mfa-fail:<kullanıcı-id>"       # 2FA hata sayacı
+```
+
+Redis erişilemezken sayaç **süreç belleğinde** tutulur (replika başına); o durumda kilit yalnızca
+süre dolunca ya da servis yeniden başlatılınca kalkar. Redis sağlıklıyken bellek sayacı kullanılmaz.
+
 ## `admin:create` — yeni admin
 
 Kaldırılan `POST /api/admin/seed` ucunun yerine:
@@ -33,6 +46,8 @@ npm run admin:create -- admin@ornek.com "Görünen Ad"
 ```
 
 - Şifre **argümanda alınmaz** (komut geçmişine düşmesin); iki kez, ekrana yansımadan sorulur.
+  Betikten çağırmak için iki satır borulanabilir: `printf '%s\n%s\n' "$PW" "$PW" | npm run admin:create -- …`
+  (girdi eksikse açık hata ve çıkış kodu 1).
 - Şifre 8-128 karakter. E-posta zaten kayıtlıysa hata verir, hiçbir şey değiştirmez.
 - Hesap `ADMIN`, e-postası doğrulanmış olarak açılır; `ADMIN_CREATED` güvenlik olayı yazılır.
 - İlk web girişinde 2FA kurulur.

@@ -24,33 +24,71 @@ const MESSAGES = {
   INVALID_PASSWORD: 'Şifre 8-128 karakter arasında olmalı.',
   EMAIL_EXISTS: 'Bu e-posta zaten kayıtlı. Hiçbir şey değiştirilmedi.',
   MISMATCH: 'Şifreler eşleşmiyor.',
+  NO_INPUT: 'Şifre okunamadı (girdi bitti). Borudan veriyorsanız iki satır gönderin: şifre ve tekrarı.',
 };
 
-/** Terminalde yankısız şifre okur. TTY yoksa (boru) tek satır okur. */
-function askHidden(question, { input = process.stdin, output = process.stdout } = {}) {
-  return new Promise((resolve) => {
-    const rl = readline.createInterface({ input, output, terminal: !!input.isTTY });
-    if (input.isTTY) {
-      // Yazılan karakterleri ekrana basma.
-      rl._writeToOutput = (s) => { if (s.includes(question)) output.write(question); };
-    }
-    rl.question(question, (answer) => {
-      rl.close();
-      if (input.isTTY) output.write('\n');
-      resolve(answer);
-    });
+/**
+ * Şifre soran yardımcı. TEK readline arayüzü kullanır: borudan (`printf 'p\np\n' |`) gelen
+ * satırlar ilk soruda birden tüketilse de kuyrukta bekler ve sıradaki soruya verilir (her soru
+ * için yeni arayüz açmak ikinci satırı kaybediyordu). TTY'de yazılanlar ekrana yansımaz.
+ * Girdi biterse (EOF) cevap `null` olur → çağıran açık hata + sıfırdan farklı çıkış kodu verir.
+ */
+function createPrompter({ input = process.stdin, output = process.stdout } = {}) {
+  const isTTY = !!input.isTTY;
+  const rl = readline.createInterface({ input, output: isTTY ? output : undefined, terminal: isTTY });
+  const lines = [];
+  const waiting = [];
+  let closed = false;
+  let muted = false;
+  if (isTTY) {
+    const write = rl._writeToOutput.bind(rl);
+    rl._writeToOutput = (s) => { if (!muted) write(s); };
+  }
+  rl.on('line', (line) => {
+    if (waiting.length) waiting.shift()(line);
+    else lines.push(line);
   });
+  rl.on('close', () => {
+    closed = true;
+    while (waiting.length) waiting.shift()(null);
+  });
+  return {
+    ask(question) {
+      if (isTTY) output.write(question);
+      if (lines.length) return Promise.resolve(lines.shift());
+      if (closed) return Promise.resolve(null);
+      muted = true;
+      return new Promise((resolve) => waiting.push((v) => {
+        muted = false;
+        if (isTTY) output.write('\n');
+        resolve(v);
+      }));
+    },
+    close() { rl.close(); },
+  };
 }
 
-async function main(argv, { ask = askHidden } = {}) {
+async function main(argv, { ask, input, output } = {}) {
   const [, , email, ...nameParts] = argv;
   const displayName = nameParts.join(' ');
   if (!email || !displayName) {
     console.error('Kullanım: npm run admin:create -- <e-posta> "<görünen ad>"');
     return 1;
   }
-  const password = await ask('Şifre: ');
-  const again = await ask('Şifre (tekrar): ');
+  const prompter = ask ? null : createPrompter({ input, output });
+  const askFn = ask || prompter.ask;
+  let password;
+  let again;
+  try {
+    password = await askFn('Şifre: ');
+    again = await askFn('Şifre (tekrar): ');
+  } finally {
+    if (prompter) prompter.close();
+  }
+  if (typeof password !== 'string' || typeof again !== 'string') {
+    console.error(`[admin:create] ${MESSAGES.NO_INPUT}`);
+    return 1;
+  }
   if (password !== again) {
     console.error(`[admin:create] ${MESSAGES.MISMATCH}`);
     return 1;
@@ -71,4 +109,4 @@ if (require.main === module) {
     .finally(() => prisma.$disconnect().catch(() => {}));
 }
 
-module.exports = { main };
+module.exports = { main, createPrompter };

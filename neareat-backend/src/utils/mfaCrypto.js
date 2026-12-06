@@ -20,6 +20,7 @@ const crypto = require('crypto');
 const VERSION = 'v1';
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
+const TAG_BYTES = 16;
 
 class MfaNotConfiguredError extends Error {
   constructor() {
@@ -62,7 +63,7 @@ function requireKey() {
 function encryptSecret(plain) {
   const key = requireKey();
   const iv = crypto.randomBytes(IV_BYTES);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv, { authTagLength: TAG_BYTES });
   const ct = Buffer.concat([cipher.update(plain), cipher.final()]);
   const tag = cipher.getAuthTag();
   return [VERSION, iv.toString('base64url'), tag.toString('base64url'), ct.toString('base64url')].join(':');
@@ -77,8 +78,11 @@ function decryptSecret(encoded) {
   const parts = String(encoded).split(':');
   if (parts.length !== 4 || parts[0] !== VERSION) throw new Error('Şifreli sır biçimi tanınmıyor');
   const [, ivB64, tagB64, ctB64] = parts;
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivB64, 'base64url'));
-  decipher.setAuthTag(Buffer.from(tagB64, 'base64url'));
+  const tag = Buffer.from(tagB64, 'base64url');
+  // Etiket uzunluğu sabit 16 bayt: kısaltılmış (ör. 4 baytlık) etiket kabul edilmez.
+  if (tag.length !== TAG_BYTES) throw new Error('Şifreli sır etiketi geçersiz');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivB64, 'base64url'), { authTagLength: TAG_BYTES });
+  decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(Buffer.from(ctB64, 'base64url')), decipher.final()]);
 }
 
