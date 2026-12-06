@@ -338,6 +338,19 @@ describe('#550 ham levha ucu + detay türü', () => {
     expect(res.body).toEqual({ data: dataUrl('image/png', PNG) });
   });
 
+  it('JSON uç ham data: değerini döndürmez — tür içerikten, tehlikeli içerik 415', async () => {
+    prisma.restaurantProfile.findUnique.mockResolvedValueOnce({ taxCertificateData: dataUrl('text/html', PNG), taxNumber: '1' });
+    const safe = await request(app).get('/api/admin/restaurants/p1/certificate').set('Authorization', BEARER());
+    expect(safe.body).toEqual({ data: dataUrl('image/png', PNG) });
+
+    const html = Buffer.from('<html><script>alert(1)</script></html>');
+    prisma.restaurantProfile.findUnique.mockResolvedValueOnce({ taxCertificateData: dataUrl('image/png', html), taxNumber: '1' });
+    const bad = await request(app).get('/api/admin/restaurants/p1/certificate').set('Authorization', BEARER());
+    expect(bad.status).toBe(415);
+    expect(bad.body.code).toBe('CERTIFICATE_UNSUPPORTED');
+    expect(JSON.stringify(bad.body)).not.toContain('script');
+  });
+
   it('panel CSP gömmeye izin verir: frame-src \'self\' (başka origin açılmaz)', async () => {
     const res = await request(app).get('/panel/admin');
     const csp = res.headers['content-security-policy'] || '';

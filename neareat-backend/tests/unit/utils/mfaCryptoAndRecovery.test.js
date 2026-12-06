@@ -39,6 +39,14 @@ describe('mfaCrypto', () => {
     expect(() => mfaCrypto.decryptSecret('bozuk')).toThrow();
   });
 
+  it('kısaltılmış GCM etiketi (ör. 4 bayt) reddedilir; etiket 16 bayt', () => {
+    const enc = mfaCrypto.encryptSecret(crypto.randomBytes(20));
+    const parts = enc.split(':');
+    expect(Buffer.from(parts[2], 'base64url')).toHaveLength(16);
+    parts[2] = Buffer.from(parts[2], 'base64url').subarray(0, 4).toString('base64url');
+    expect(() => mfaCrypto.decryptSecret(parts.join(':'))).toThrow();
+  });
+
   it('başka anahtarla şifrelenmiş değer çözülemez', () => {
     const enc = mfaCrypto.encryptSecret(crypto.randomBytes(20));
     process.env.MFA_ENCRYPTION_KEY = crypto.randomBytes(32).toString('hex');

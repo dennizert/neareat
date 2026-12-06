@@ -26,6 +26,7 @@ const { runNotificationCleanup } = require('../jobs/notificationCleanup');
 const { runSeasonResetJob } = require('../jobs/seasonReset');
 const { startTrialForRestaurant } = require('./restaurantSubscription');
 const { revokeAllWebSessions } = require('./webSessionService');
+const { isAdmin, deactivateAdminSafely } = require('./adminGuard');
 const { createNotification } = require('./notificationService');
 const { cacheGet, cacheSet, cacheDel } = require('./redis');
 const { logSecurityEvent, EVENTS } = require('../middleware/securityLogger');
@@ -154,7 +155,17 @@ async function getTaxCertificate(id) {
   if (!profile || !profile.taxCertificateData) {
     throw new HttpError(404, { error: 'Vergi levhası bulunamadı' });
   }
-  return { data: profile.taxCertificateData };
+  // Düzeltme turu: ham `data:` değeri AYNEN döndürülmez (Faz 2 öncesi kayıtlar doğrulanmadan
+  // saklandı; beyanlı tür `text/html` vb. olabilir). Tür içerikten tespit edilir; yalnızca
+  // JPEG/PNG/PDF içerikten yeniden kurulan data URL döner. Mobil sözleşmesi (`{ data }`) aynı.
+  const decoded = decodeStoredCertificate(profile.taxCertificateData);
+  if (!decoded || !decoded.type) {
+    throw new HttpError(415, {
+      error: 'Vergi levhası güvenli biçimde gösterilemiyor. Lütfen web panelinden indirin.',
+      code: 'CERTIFICATE_UNSUPPORTED',
+    });
+  }
+  return { data: `data:${decoded.type};base64,${decoded.buffer.toString('base64')}` };
 }
 
 /**
@@ -274,23 +285,16 @@ async function suspendUser(adminId, id) {
   // Adminin kendini kilitlemesini engelle.
   if (id === adminId) throw new HttpError(400, { error: 'Kendi hesabınızı askıya alamazsınız' });
 
-  // #549 (V4): son etkin admin askıya alınamaz — panel tamamen kilitlenirdi. Hedef admin
-  // değilse ek sorgu yapılmaz; yanıt gövdesi değişmez.
-  const targetAdmin = await prisma.user.findFirst({ where: { id, role: 'ADMIN' }, select: { id: true } });
-  if (targetAdmin) {
-    const otherActiveAdmins = await prisma.user.count({
-      where: { role: 'ADMIN', isSuspended: false, id: { not: id } },
-    });
-    if (!otherActiveAdmins) {
-      throw new HttpError(400, { error: 'Son etkin yönetici hesabı askıya alınamaz.' });
-    }
-  }
-
-  const user = await prisma.user.update({
+  // #549 (V4) + düzeltme turu: son etkin admin askıya alınamaz; kontrol + yazma kilit altında
+  // (services/adminGuard — eşzamanlı karşılıklı askı yarışı). Hedef admin değilse yol aynı.
+  const args = {
     where: { id },
     data: { isSuspended: true },
     select: { id: true, email: true, displayName: true, isSuspended: true },
-  });
+  };
+  const user = await isAdmin(id)
+    ? await deactivateAdminSafely(id, 'suspend', (tx) => tx.user.update(args))
+    : await prisma.user.update(args);
   // #525: askıya alınan hesabın açık web oturumları iptal (her istekte isSuspended zaten
   // reddediliyor; bu, askı kaldırılınca eski oturumların kendiliğinden canlanmasını önler).
   await revokeAllWebSessions(id, 'suspended');
@@ -350,7 +354,7 @@ async function getReports({ status = 'PENDING', page = '1', limit = '20' }) {
   return { reports, total, page: parseInt(page), limit: parseInt(limit) };
 }
 
-async function handleReport(id, { action, actionNote }) {
+async function handleReport(id, { action, actionNote }, adminId) {
   if (!['suspend', 'dismiss', 'warn'].includes(action)) {
     throw new HttpError(400, { error: 'Geçersiz işlem. suspend | dismiss | warn olmalı.' });
   }
@@ -369,7 +373,16 @@ async function handleReport(id, { action, actionNote }) {
   let notifBody = '';
 
   if (action === 'suspend') {
-    await prisma.user.update({ where: { id: report.reportedId }, data: { isSuspended: true } });
+    // Düzeltme turu (O2): şikâyet yolu da kendini / son etkin admini askıya alamaz.
+    if (adminId && report.reportedId === adminId) {
+      throw new HttpError(400, { error: 'Kendi hesabınızı askıya alamazsınız' });
+    }
+    const args = { where: { id: report.reportedId }, data: { isSuspended: true } };
+    if (await isAdmin(report.reportedId)) {
+      await deactivateAdminSafely(report.reportedId, 'suspend', (tx) => tx.user.update(args));
+    } else {
+      await prisma.user.update(args);
+    }
     await revokeAllWebSessions(report.reportedId, 'suspended_by_report'); // #525
     actionTaken = actionTaken || `${report.reported.displayName} hesabı askıya alındı.`;
     notifBody = 'Şikayet ettiğiniz kullanıcı için hesap askıya alma işlemi yapıldı.';

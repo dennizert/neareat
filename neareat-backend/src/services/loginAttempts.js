@@ -74,14 +74,19 @@ async function lockAccount(email) {
   await safe(() => cacheSet(failKey(email), getLoginFailConfig().maxFails, getLoginFailConfig().lockSeconds), undefined);
 }
 
-// ─── 2FA hata sayacı (#548) ─────────────────────────────────────────────────────
+// ─── 2FA deneme hakkı (#548, düzeltme turu O1) ──────────────────────────────────
 // Hesap başına, şifre sayacından AYRI: başarılı şifre girişi şifre sayacını sıfırlar; 2FA
 // sayacı aynı anahtarda kalsaydı saldırgan (şifreyi bilen) her 4 hatada yeniden giriş yapıp
 // 2FA'yı sınırsız deneyebilirdi. Bu sayacı yalnızca başarılı 2FA sıfırlar.
 //
-// Sayım Redis INCR ile atomiktir (paralel istekler sayacı atlatamaz). Redis erişilemezse süreç
-// içi yedek sayaç kullanılır (fail-CLOSED eğilimli; aiRateLimit S14-B5 ile aynı yaklaşım) —
-// para/2FA gibi güvenlik kapılarında "Redis yok → sınır yok" kabul edilmez.
+// Hak, kod KARŞILAŞTIRILMADAN ÖNCE atomik olarak harcanır (`claimMfaAttempt`): paralel 20+
+// istek de eşikten fazla kod karşılaştıramaz. Başarıda sayaç silinir (`clearMfaFailures`);
+// sistem kaynaklı hatada (eşzamanlı yazma, sır çözülemedi) hak geri verilir (`refundMfaAttempt`).
+//
+// Redis: `SET key 0 EX ttl NX` + `INCR key` tek MULTI içinde → sayaç ve süre atomik birlikte
+// (Redis 2.6.12+; `EXPIRE NX` Redis 7 isterdi). Süreç içi yedek sayaç YALNIZCA Redis hata
+// verdiğinde kullanılır (fail-CLOSED eğilimli; aiRateLimit S14-B5 ile aynı yaklaşım) — Redis
+// sağlıklıyken kullanılırsa replikalar arası eski sayılar kilidi erkene çekerdi.
 
 const memoryMfaFails = new Map(); // key → { count, expiresAt }
 
@@ -96,47 +101,70 @@ function getMfaFailConfig() {
   };
 }
 
-function memoryIncr(key, windowSeconds) {
-  const nowMs = Date.now();
+function memoryEntry(key) {
   const entry = memoryMfaFails.get(key);
-  if (!entry || entry.expiresAt <= nowMs) {
-    memoryMfaFails.set(key, { count: 1, expiresAt: nowMs + windowSeconds * 1000 });
-    return 1;
+  if (!entry || entry.expiresAt <= Date.now()) {
+    memoryMfaFails.delete(key);
+    return null;
   }
-  entry.count += 1;
+  return entry;
+}
+
+function memoryIncr(key, windowSeconds, delta = 1) {
+  const entry = memoryEntry(key);
+  if (!entry) {
+    const count = Math.max(0, delta);
+    memoryMfaFails.set(key, { count, expiresAt: Date.now() + windowSeconds * 1000 });
+    return count;
+  }
+  entry.count = Math.max(0, entry.count + delta);
   return entry.count;
 }
 
-function memoryGet(key) {
-  const entry = memoryMfaFails.get(key);
-  if (!entry || entry.expiresAt <= Date.now()) return 0;
-  return entry.count;
+function redisClient() {
+  const redis = getRedis();
+  if (!redis || typeof redis.multi !== 'function') throw new Error('Redis MULTI yok');
+  return redis;
 }
 
-/** @returns {Promise<number>} pencere içindeki hata sayısı (bu hata dahil) */
-async function registerMfaFailure(userId) {
+/**
+ * Bir 2FA deneme hakkı harcar (karşılaştırmadan ÖNCE çağrılır).
+ * @returns {Promise<{ count: number, allowed: boolean }>} `allowed=false` → eşik aşıldı, kod
+ *   karşılaştırılmamalı.
+ */
+async function claimMfaAttempt(userId) {
   const key = mfaFailKey(userId);
-  const { windowSeconds } = getMfaFailConfig();
+  const { maxFails, windowSeconds } = getMfaFailConfig();
+  let count;
   try {
-    const redis = getRedis();
-    if (typeof redis.incr !== 'function') throw new Error('incr yok');
-    const count = await redis.incr(key);
-    if (count === 1) await redis.expire(key, windowSeconds);
-    return Math.max(Number(count) || 0, memoryIncr(key, windowSeconds));
+    const results = await redisClient().multi().set(key, 0, 'EX', windowSeconds, 'NX').incr(key).exec();
+    const incrResult = Array.isArray(results) ? results[1] : null;
+    if (!incrResult || incrResult[0]) throw new Error('INCR sonucu yok');
+    count = Number(incrResult[1]);
   } catch {
-    return memoryIncr(key, windowSeconds);
+    count = memoryIncr(key, windowSeconds);
+  }
+  return { count, allowed: count <= maxFails };
+}
+
+/** Sistem kaynaklı başarısızlıkta harcanan hakkı geri verir (kullanıcının suçu değil). */
+async function refundMfaAttempt(userId) {
+  const key = mfaFailKey(userId);
+  try {
+    await redisClient().decr(key);
+  } catch {
+    memoryIncr(key, getMfaFailConfig().windowSeconds, -1);
   }
 }
 
 async function isMfaLocked(userId) {
   const key = mfaFailKey(userId);
   const { maxFails } = getMfaFailConfig();
-  let count = memoryGet(key);
+  let count;
   try {
-    const redis = getRedis();
-    if (typeof redis.get === 'function') count = Math.max(count, Number(await redis.get(key)) || 0);
+    count = Number(await redisClient().get(key)) || 0;
   } catch {
-    // yedek sayaçla devam
+    count = memoryEntry(key)?.count || 0;
   }
   return count >= maxFails;
 }
@@ -159,5 +187,5 @@ const LOCKED_BODY = Object.freeze({
 
 module.exports = {
   getLoginFailConfig, failKey, isLoginLocked, registerLoginFailure, clearLoginFailures, LOCKED_BODY,
-  lockAccount, getMfaFailConfig, registerMfaFailure, isMfaLocked, clearMfaFailures, __resetMemoryMfaFails,
+  lockAccount, getMfaFailConfig, claimMfaAttempt, refundMfaAttempt, isMfaLocked, clearMfaFailures, mfaFailKey, __resetMemoryMfaFails,
 };

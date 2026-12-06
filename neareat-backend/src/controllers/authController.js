@@ -13,6 +13,8 @@ const { sanitizeUser } = require('../utils/userDto'); // S21-1 — kullanıcı D
 const s3 = require('../services/s3');
 const { linkGoogleToExistingAccount } = require('../services/googleAccountLink');
 const { revokeAllWebSessions } = require('../services/webSessionService');
+const { deactivateAdminSafely } = require('../services/adminGuard');
+const { sendHttpError } = require('../utils/httpError');
 const {
   isLoginLocked, registerLoginFailure, clearLoginFailures, LOCKED_BODY,
 } = require('../services/loginAttempts');
@@ -233,15 +235,23 @@ async function deleteAccount(req, res, next) {
       }
     }
 
-    logRequest({ req, page: 'Profil', action: 'Hesabını sildi' }).catch(() => {});
-    // #525: web oturumları FK cascade ile de silinir; açık çağrı, cascade'e (ve migration'ın
-    // uygulanmış olmasına) bağımlı kalmamak için.
-    await revokeAllWebSessions(req.user.id, 'account_deleted');
-    await prisma.user.delete({ where: { id: req.user.id } });
+    if (req.user.role === 'ADMIN') {
+      // Faz 2 düzeltme turu (#559/O2): son etkin admin silinemez — kontrol + silme kilit altında
+      // (services/adminGuard). Oturumlar ve 2FA kaydı FK cascade ile gider.
+      await deactivateAdminSafely(req.user.id, 'delete', (tx) => tx.user.delete({ where: { id: req.user.id } }));
+      logRequest({ req, page: 'Profil', action: 'Hesabını sildi' }).catch(() => {});
+      await revokeAllWebSessions(req.user.id, 'account_deleted');
+    } else {
+      logRequest({ req, page: 'Profil', action: 'Hesabını sildi' }).catch(() => {});
+      // #525: web oturumları FK cascade ile de silinir; açık çağrı, cascade'e (ve migration'ın
+      // uygulanmış olmasına) bağımlı kalmamak için.
+      await revokeAllWebSessions(req.user.id, 'account_deleted');
+      await prisma.user.delete({ where: { id: req.user.id } });
+    }
     await deleteFirebaseAccount({ googleId: req.user.googleId, email: req.user.email });
     res.json({ message: 'Account deleted' });
   } catch (err) {
-    next(err);
+    sendHttpError(res, err, next);
   }
 }
 

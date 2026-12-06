@@ -144,7 +144,7 @@ async function handleReport(req, res, next) {
   try {
     const reportAction = ['suspend', 'dismiss', 'warn'].includes(req.body?.action) ? req.body.action : 'invalid';
     const { report, body } = await withAdminAudit(req, { action: A.REPORT_HANDLE, targetType: 'UserReport', targetId: req.params.id, detail: { reportAction } },
-      () => svc.handleReport(req.params.id, req.body));
+      () => svc.handleReport(req.params.id, req.body, req.user.id));
     logRequest({ req, page: 'Admin - Şikayetler', action: 'Şikayet işledi', details: `${req.body.action} — ${report.reported.displayName}` }).catch(() => {});
     res.json(body);
   } catch (err) { sendHttpError(res, err, next); }
