@@ -41,6 +41,8 @@ function applyData(row, data) {
   for (const [k, v] of Object.entries(data)) {
     if (v && typeof v === 'object' && !(v instanceof Date) && !Array.isArray(v) && 'increment' in v) {
       row[k] = (row[k] || 0) + v.increment;
+    } else if (v && typeof v === 'object' && !(v instanceof Date) && !Array.isArray(v) && 'decrement' in v) {
+      row[k] = (row[k] || 0) - v.decrement;
     } else {
       row[k] = v;
     }

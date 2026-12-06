@@ -28,7 +28,7 @@ const {
 } = require('./webSessionService');
 const {
   isLoginLocked, registerLoginFailure, clearLoginFailures, lockAccount, LOCKED_BODY,
-  registerMfaFailure, isMfaLocked, clearMfaFailures, getMfaFailConfig,
+  claimMfaAttempt, refundMfaAttempt, isMfaLocked, clearMfaFailures, getMfaFailConfig,
 } = require('./loginAttempts');
 const mfa = require('./adminMfaService');
 
@@ -63,6 +63,20 @@ const ERRORS = Object.freeze({
     code: 'EMAIL_SEND_FAILED',
   },
   PASSWORD_INVALID: { error: 'Şifre hatalı.', code: 'PASSWORD_INVALID' },
+  // Düzeltme turu (inceleme 4): şifre hiç gönderilmediyse hata sayacı ARTMAZ.
+  PASSWORD_REQUIRED: {
+    error: 'İki adımlı doğrulamayı yeniden kurmak için şifrenizi girin.',
+    code: 'PASSWORD_REQUIRED',
+  },
+  // Sistem kaynaklı (eşzamanlı yazma) — kullanıcının deneme hakkından düşmez.
+  CONFLICT: {
+    error: 'Aynı anda başka bir işlem yapıldı. Lütfen yeni bir kodla tekrar deneyin.',
+    code: 'MFA_CONFLICT',
+  },
+  SESSION_GONE: {
+    error: 'Oturumunuzun süresi doldu, lütfen tekrar giriş yapın.',
+    code: 'WEB_SESSION_INVALID',
+  },
 });
 
 function ctxFields(ctx = {}) {
@@ -119,7 +133,9 @@ async function assertNotLocked(user, ctx) {
 
 /**
  * Oturumun 2FA deneme hakkından birini KARŞILAŞTIRMADAN ÖNCE atomik olarak harcar.
- * Hak kalmadıysa oturum silinir ve 401 fırlatılır.
+ * Hak kalmadıysa oturum silinir ve 401 fırlatılır. Satır hiç yoksa (ör. aynı oturumla gelen
+ * ikinci istek, ilki kimliği zaten yeniledi) çerez TEMİZLENMEDEN 401 — yeni çerezi silmesin
+ * ve yanlış "hak tükendi" olayı yazılmasın (inceleme 5).
  * @returns {Promise<number>} harcanan hak dahil denenen sayı
  */
 async function claimSessionAttempt(rawId, user, ctx) {
@@ -128,12 +144,21 @@ async function claimSessionAttempt(rawId, user, ctx) {
     where: { id, mfaFailedAttempts: { lt: SESSION_MFA_MAX_FAILS } },
     data: { mfaFailedAttempts: { increment: 1 } },
   });
-  if (!count) await terminateSession(rawId, user, ctx);
   const row = await prisma.webSession.findUnique({ where: { id }, select: { mfaFailedAttempts: true } });
-  return row?.mfaFailedAttempts ?? SESSION_MFA_MAX_FAILS;
+  if (!row) throw new HttpError(401, ERRORS.SESSION_GONE);
+  if (!count) await terminateSession(rawId, user, ctx);
+  return row.mfaFailedAttempts;
 }
 
-/** Başarılı doğrulamadan sonra (kimlik yenilenmeyen akışlarda) hakkı geri verir. */
+/** Sistem kaynaklı başarısızlıkta oturumun harcanan hakkını geri verir. */
+async function refundSessionAttempt(rawId) {
+  await prisma.webSession.updateMany({
+    where: { id: sessionKey(rawId), mfaFailedAttempts: { gt: 0 } },
+    data: { mfaFailedAttempts: { decrement: 1 } },
+  }).catch(() => {});
+}
+
+/** Başarılı doğrulamadan sonra (kimlik yenilenmeyen akışlarda) sayacı sıfırlar. */
 async function releaseSessionAttempts(rawId) {
   await prisma.webSession.updateMany({ where: { id: sessionKey(rawId) }, data: { mfaFailedAttempts: 0 } })
     .catch(() => {});
@@ -149,28 +174,67 @@ async function terminateSession(rawId, user, ctx) {
   throw err;
 }
 
+async function lockAndThrow(rawId, user, ctx) {
+  await lockAccount(user.email);
+  logSecurityEvent(EVENTS.LOGIN_ACCOUNT_LOCKED, { userId: user.id, ...ctxFields(ctx), stage: 'mfa' });
+  await revokeWebSession(rawId).catch(() => {});
+  const err = new HttpError(429, LOCKED_BODY);
+  err.clearSessionCookie = true;
+  throw err;
+}
+
 /**
- * Hatalı 2FA girişinin sonuçları: olay, hesap sayacı, gerekirse hesap kilidi / oturum silme.
- * Her zaman fırlatır.
+ * Hatalı 2FA girişinin sonuçları: olay, gerekirse hesap kilidi / oturum silme. Her zaman fırlatır.
+ * Hak (oturum + hesap) karşılaştırmadan önce zaten harcanmıştır.
  */
-async function failMfa({ rawId, user, ctx, usedAttempts, method, reason }) {
-  const accountFails = await registerMfaFailure(user.id);
+async function failMfa({ rawId, user, ctx, usedAttempts, accountFails, method, reason }) {
   logSecurityEvent(EVENTS.ADMIN_MFA_FAILED, {
     userId: user.id, ...ctxFields(ctx), method, reason, sessionFailures: usedAttempts, accountFailures: accountFails,
   });
-
-  if (accountFails >= getMfaFailConfig().maxFails) {
-    await lockAccount(user.email);
-    logSecurityEvent(EVENTS.LOGIN_ACCOUNT_LOCKED, { userId: user.id, ...ctxFields(ctx), stage: 'mfa' });
-    await revokeWebSession(rawId).catch(() => {});
-    const err = new HttpError(429, LOCKED_BODY);
-    err.clearSessionCookie = true;
-    throw err;
-  }
+  if (accountFails >= getMfaFailConfig().maxFails) await lockAndThrow(rawId, user, ctx);
   if (usedAttempts >= SESSION_MFA_MAX_FAILS) await terminateSession(rawId, user, ctx);
 
   const remaining = Math.max(0, SESSION_MFA_MAX_FAILS - usedAttempts);
   throw new HttpError(400, method === 'recovery' ? ERRORS.RECOVERY_INVALID(remaining) : ERRORS.CODE_INVALID(remaining));
+}
+
+/**
+ * Bir 2FA karşılaştırmasını deneme haklarıyla sarar (düzeltme turu O1):
+ *  1. hesap kilitliyse 429
+ *  2. oturum hakkı ve HESAP hakkı karşılaştırmadan ÖNCE atomik harcanır — paralel istekler
+ *     eşikten fazla kod karşılaştıramaz; hesap eşiği aşılmışsa kod hiç karşılaştırılmaz
+ *  3. sistem kaynaklı sonuç (eşzamanlı yazma `conflict`, 503, beklenmeyen hata, iş kuralı
+ *     hatası) kullanıcının hakkından DÜŞMEZ — iki hak da geri verilir
+ *  4. başarıda hesap sayacı silinir
+ * @param {() => Promise<{ ok: boolean, reason?: string }>} compare
+ */
+async function withMfaAttempt({ user, rawId, ctx, method }, compare) {
+  await assertNotLocked(user, ctx);
+  const usedAttempts = await claimSessionAttempt(rawId, user, ctx);
+  const account = await claimMfaAttempt(user.id);
+  if (!account.allowed) await lockAndThrow(rawId, user, ctx);
+
+  const refund = async () => {
+    await refundSessionAttempt(rawId);
+    await refundMfaAttempt(user.id);
+  };
+
+  let result;
+  try {
+    result = await compare();
+  } catch (err) {
+    await refund();
+    throw reportUnreadable(err, user, ctx);
+  }
+  if (!result.ok && result.reason === 'conflict') {
+    await refund();
+    throw new HttpError(409, ERRORS.CONFLICT);
+  }
+  if (!result.ok) {
+    return failMfa({ rawId, user, ctx, usedAttempts, accountFails: account.count, method, reason: result.reason });
+  }
+  await clearMfaFailures(user.id);
+  return result;
 }
 
 /** Şifresi çözülemeyen sır: 500 değil, olay + ayırt edilebilir 503 (FAZ2-ANALIZ §8). */
@@ -192,21 +256,11 @@ function reportUnreadable(err, user, ctx) {
 async function verifyMfaStep({ user, session, rawId }, { code, recoveryCode }, ctx = {}) {
   const record = await mfa.getMfaRecord(user.id);
   if (!mfa.isEnabled(record)) throw new HttpError(409, mfa.ERRORS.NOT_ENABLED);
-  await assertNotLocked(user, ctx);
-  const usedAttempts = await claimSessionAttempt(rawId, user, ctx);
-
   const method = recoveryCode !== undefined ? 'recovery' : 'totp';
-  let result;
-  try {
-    result = method === 'recovery'
-      ? await mfa.consumeRecoveryCode(user.id, recoveryCode)
-      : await mfa.verifyUserTotp(user.id, code);
-  } catch (err) {
-    throw reportUnreadable(err, user, ctx);
-  }
-  if (!result.ok) return failMfa({ rawId, user, ctx, usedAttempts, method, reason: result.reason });
+  const result = await withMfaAttempt({ user, rawId, ctx, method }, () => (method === 'recovery'
+    ? mfa.consumeRecoveryCode(user.id, recoveryCode)
+    : mfa.verifyUserTotp(user.id, code)));
 
-  await clearMfaFailures(user.id);
   const rotated = await rotateWebSession(rawId, session, { mfaVerifiedAt: new Date(Date.now()) });
   logSecurityEvent(EVENTS.ADMIN_MFA_VERIFIED, { userId: user.id, ...ctxFields(ctx), method });
   if (method === 'recovery') {
@@ -255,20 +309,10 @@ async function confirmEnrollment({ user }, { emailCode }, purpose) {
  *   otherSessionsRevoked?: boolean }>}
  */
 async function activateEnrollment({ user, session, rawId }, { code }, purpose, ctx = {}) {
-  await assertNotLocked(user, ctx);
-  const usedAttempts = await claimSessionAttempt(rawId, user, ctx);
+  // İş hatası (ör. 409/400 "kurulum başlatılmadı") ve sistem hatası deneme hakkı yemez.
+  const result = await withMfaAttempt({ user, rawId, ctx, method: 'totp' },
+    () => mfa.activatePendingSecret(user.id, code, purpose));
 
-  let result;
-  try {
-    result = await mfa.activatePendingSecret(user.id, code, purpose);
-  } catch (err) {
-    // İş hatası (ör. 409/400 "kurulum başlatılmadı") deneme hakkı yemez.
-    if (err instanceof HttpError && err.status !== 503) await releaseSessionAttempts(rawId);
-    throw reportUnreadable(err, user, ctx);
-  }
-  if (!result.ok) return failMfa({ rawId, user, ctx, usedAttempts, method: 'totp', reason: result.reason });
-
-  await clearMfaFailures(user.id);
   const rotated = await rotateWebSession(rawId, session, { mfaVerifiedAt: new Date(Date.now()) });
   logSecurityEvent(EVENTS.ADMIN_MFA_ENROLLED, { userId: user.id, ...ctxFields(ctx), purpose });
 
@@ -296,13 +340,17 @@ async function resolveEnrollPurpose({ user, session }) {
  * Oturum içi yeniden kurulumun ilk adımı: şifre yeniden doğrulanır, sonra e-posta kodu gider.
  * Şifre hatası hesap kilidi sayacına yazılır (şifre girişiyle ortak).
  */
-async function startReenrollment({ user }, { password }, ctx = {}) {
+async function startReenrollment({ user }, { password } = {}, ctx = {}) {
+  // Şifre hiç gönderilmediyse bu bir şifre DENEMESİ değildir (ör. ilk kurulum sihirbazının
+  // ikinci sekmede yeniden gönderdiği gövdesiz istek): sayaç artmaz, ayrı kod döner.
+  if (typeof password !== 'string' || password.length === 0) {
+    throw new HttpError(400, ERRORS.PASSWORD_REQUIRED);
+  }
   if (await isLoginLocked(user.email)) {
     logSecurityEvent(EVENTS.LOGIN_ACCOUNT_LOCKED, { userId: user.id, ...ctxFields(ctx), stage: 'reenroll' });
     throw new HttpError(429, LOCKED_BODY);
   }
-  const valid = typeof password === 'string' && password.length > 0
-    && await bcrypt.compare(password, user.passwordHash ?? DUMMY_HASH);
+  const valid = await bcrypt.compare(password, user.passwordHash ?? DUMMY_HASH);
   if (!user.passwordHash || !valid) {
     await registerLoginFailure(user.email);
     logSecurityEvent(EVENTS.AUTH_FAILED, { userId: user.id, ...ctxFields(ctx), reason: 'admin_reenroll_password_failed' });
@@ -316,17 +364,7 @@ async function startReenrollment({ user }, { password }, ctx = {}) {
  * @returns {Promise<{ recoveryCodes: string[] }>}
  */
 async function regenerateRecoveryCodes({ user, rawId }, { code }, ctx = {}) {
-  await assertNotLocked(user, ctx);
-  const usedAttempts = await claimSessionAttempt(rawId, user, ctx);
-  let result;
-  try {
-    result = await mfa.verifyUserTotp(user.id, code);
-  } catch (err) {
-    throw reportUnreadable(err, user, ctx);
-  }
-  if (!result.ok) return failMfa({ rawId, user, ctx, usedAttempts, method: 'totp', reason: result.reason });
-
-  await clearMfaFailures(user.id);
+  await withMfaAttempt({ user, rawId, ctx, method: 'totp' }, () => mfa.verifyUserTotp(user.id, code));
   await releaseSessionAttempts(rawId);
   const recoveryCodes = await mfa.regenerateRecoveryCodes(user.id);
   logSecurityEvent(EVENTS.ADMIN_MFA_RECOVERY_REGENERATED, { userId: user.id, ...ctxFields(ctx) });

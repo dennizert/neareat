@@ -19,6 +19,14 @@ describe('detectFileType', () => {
     expect(fs.detectFileType(PNG)).toBe('image/png');
     expect(fs.detectFileType(PDF)).toBe('application/pdf');
   });
+  it('PDF başlığı ilk 1024 bayt içinde (başta BOM/boşluk) kabul; daha sonrası red', () => {
+    const lead = (n) => Buffer.concat([Buffer.alloc(n, 0x20), PDF]);
+    expect(fs.detectFileType(lead(3))).toBe('application/pdf');
+    expect(fs.detectFileType(lead(1000))).toBe('application/pdf');
+    expect(fs.detectFileType(lead(1100))).toBeNull();
+    expect(fs.detectStoredCertificateType(dataUrl('application/pdf', lead(1000)))).toBe('application/pdf');
+  });
+
   it('tanınmayan içerik null', () => {
     expect(fs.detectFileType(EXE)).toBeNull();
     expect(fs.detectFileType(HTML)).toBeNull();
