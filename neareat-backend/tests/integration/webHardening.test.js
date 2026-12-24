@@ -124,6 +124,27 @@ describe('#537 — Google bağlama şifreyi iptal edince web oturumları da ipta
     expect(prisma.__sessions.has(sessionKey(attacker.sid))).toBe(false);
   });
 
+  it('D3: şifre silme + oturum iptali başarısızsa giriş başarı gibi devam etmez (503)', async () => {
+    seedUser(prisma, { id: 'r1', email: 'kurban@test.com', emailVerified: false });
+    await openSession('kurban@test.com');
+    // Gerçek DB'de transaction geri alınır (şifre ve oturumlar yerinde kalır). Sahte Prisma
+    // sorguları tembel değil, hemen çalıştırır; geri almayı taklit edemez. Burada yanıt ve
+    // güvenlik olayları denetlenir.
+    prisma.$transaction.mockRejectedValueOnce(new Error('db down'));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    verifyGoogleIdToken.mockResolvedValue({ sub: 'g-kurban', email: 'kurban@test.com', email_verified: true });
+    const res = await request(app).post('/api/auth/web/google')
+      .set('Origin', ORIGIN).set('X-Forwarded-For', nextIp()).send({ credential: 'gis' });
+    expect(res.status).toBe(503);
+    expect(res.body.code).toBe('ACCOUNT_LINK_FAILED');
+    expect(res.headers['set-cookie']).toBeUndefined(); // yeni oturum açılmadı
+    const events = warn.mock.calls.map((c) => c.join(' ')).join('\n');
+    expect(events).toContain('WEB_SESSION_REVOKE_FAILED');
+    expect(events).not.toContain('ACCOUNT_LINK_PASSWORD_REVOKED');
+    warn.mockRestore();
+  });
+
   it('doğrulanmış hesap: Google bağlama şifreyi SİLMEZ, oturumlara dokunmaz', async () => {
     seedUser(prisma, { id: 'r1', email: 'sahip@test.com', emailVerified: true });
     const own = await openSession('sahip@test.com');

@@ -33,6 +33,17 @@ const { logSecurityEvent, EVENTS } = require('../middleware/securityLogger');
 const { snapshot, evaluateAlarms } = require('./metrics'); // S16-2
 const { decodeStoredCertificate, detectStoredCertificateType, EXTENSIONS } = require('../utils/fileSignature'); // #550
 
+/**
+ * Prisma `update` hedef kaydı bulamazsa `P2025` fırlatır. Bunu Türkçe 404'e çevirir; diğer
+ * hatalar aynen yeniden fırlatılır (5xx olarak merkezi errorHandler'a gider).
+ */
+function rethrowNotFound(message) {
+  return (err) => {
+    if (err && err.code === 'P2025') throw new HttpError(404, { error: message });
+    throw err;
+  };
+}
+
 // Admin login brute-force koruması (S12-6): IP+e-posta başına başarısız deneme
 // sayacı. Eşik aşılınca o IP+e-posta geçici kilitlenir. IP'yi de anahtara katarak
 // saldırganın farklı IP'den gerçek admini global kilitlemesi önlenir.
@@ -194,7 +205,7 @@ async function approveRestaurant(adminId, id) {
     where: { id },
     data: { status: 'APPROVED', approvedAt: new Date(), reviewedByAdminId: adminId, rejectionReason: null },
     select: PROFILE_SUMMARY,
-  });
+  }).catch(rethrowNotFound('Başvuru bulunamadı'));
   // S19-1: onayda 1 aylık (30 gün) ücretsiz trial başlat (aboneliği yoksa). Best-effort —
   // trial açılamazsa onay yine geçerlidir.
   if (profile.user?.id) startTrialForRestaurant(profile.user.id).catch(() => {});
@@ -209,7 +220,7 @@ async function rejectRestaurant(adminId, id, { rejectionReason }) {
     where: { id },
     data: { status: 'REJECTED', rejectionReason: rejectionReason.trim(), reviewedByAdminId: adminId },
     select: PROFILE_SUMMARY,
-  });
+  }).catch(rethrowNotFound('Başvuru bulunamadı'));
 }
 
 // ─── Platform istatistikleri ─────────────────────────────────────────────────
@@ -292,9 +303,10 @@ async function suspendUser(adminId, id) {
     data: { isSuspended: true },
     select: { id: true, email: true, displayName: true, isSuspended: true },
   };
-  const user = await isAdmin(id)
-    ? await deactivateAdminSafely(id, 'suspend', (tx) => tx.user.update(args))
-    : await prisma.user.update(args);
+  const update = async () => (await isAdmin(id)
+    ? deactivateAdminSafely(id, 'suspend', (tx) => tx.user.update(args))
+    : prisma.user.update(args));
+  const user = await update().catch(rethrowNotFound('Kullanıcı bulunamadı'));
   // #525: askıya alınan hesabın açık web oturumları iptal (her istekte isSuspended zaten
   // reddediliyor; bu, askı kaldırılınca eski oturumların kendiliğinden canlanmasını önler).
   await revokeAllWebSessions(id, 'suspended');

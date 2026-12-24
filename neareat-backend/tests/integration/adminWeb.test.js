@@ -47,6 +47,7 @@ jest.mock('../../src/jobs/friendSuggestions', () => ({ scheduleFriendSuggestions
 const prisma = require('../../src/utils/prisma');
 const emailService = require('../../src/services/emailService');
 const { __resetMemoryMfaFails } = require('../../src/services/loginAttempts');
+const { __resetMemoryEmailSends } = require('../../src/services/emailThrottle');
 const { sessionKey } = require('../../src/services/webSessionService');
 const totp = require('../../src/utils/totp');
 const app = require('../../src/app');
@@ -70,6 +71,7 @@ beforeEach(() => {
   prisma.__sessions.clear();
   prisma.__mfas.clear();
   __resetMemoryMfaFails();
+  __resetMemoryEmailSends();
   emailService.sendAdminMfaCodeEmail.mockReset().mockResolvedValue(undefined);
   seedUser(prisma, { id: 'adm', email: 'admin@test.com', role: 'ADMIN', displayName: 'Yönetici' });
   seedUser(prisma, { id: 'adm2', email: 'admin2@test.com', role: 'ADMIN' });
@@ -370,6 +372,21 @@ describe('2FA kaydı (#548)', () => {
     expect(res.status).toBe(503);
     expect(res.body.code).toBe('EMAIL_SEND_FAILED');
     expect((await sessionOf(sid)).status).toBe(200);
+  });
+
+  it('Redis yokken de hesap başına saatlik kod gönderim sınırı geçerli (4. istek 429); giriş etkilenmez', async () => {
+    // Bu dosyada getRedis sahte nesnesinde MULTI yok → Redis hatası gibi bellek yedeğine düşülür.
+    const sid = await loginSid();
+    for (let i = 0; i < 3; i += 1) {
+      expect((await post('/api/admin/login/web/mfa/enroll/start', sid)).status).toBe(200);
+    }
+    const res = await post('/api/admin/login/web/mfa/enroll/start', sid);
+    expect(res.status).toBe(429);
+    expect(res.body.code).toBe('EMAIL_THROTTLED');
+    expect(emailService.sendAdminMfaCodeEmail).toHaveBeenCalledTimes(3);
+    // Yeni oturumla da aşılamaz (sayaç hesap/adres başına); şifre adımı ise 429 almaz.
+    const sid2 = await loginSid();
+    expect((await post('/api/admin/login/web/mfa/enroll/start', sid2)).status).toBe(429);
   });
 
   it('oturumlu uçlar CSRF ister', async () => {

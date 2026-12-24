@@ -109,6 +109,10 @@ jest.mock('../../src/jobs/reservationReminders', () => ({
   scheduleReservationReminders: jest.fn(),
 }));
 
+// B1: Prisma `update` olmayan kayıtta P2025 fırlatır → 404 Türkçe; diğer hatalar 500 kalır.
+const prismaNotFound = () => Object.assign(new Error('Record to update not found.'), { code: 'P2025' });
+const prismaOther = () => Object.assign(new Error('connection lost'), { code: 'P1001' });
+
 // ─── App ─────────────────────────────────────────────────────────────────────
 
 const app = require('../../src/app');
@@ -455,6 +459,23 @@ describe('POST /api/admin/restaurants/:id/approve', () => {
       expect.objectContaining({ data: expect.objectContaining({ userId: 'user-r1', status: 'trial', planType: 'monthly' }) }),
     );
   });
+
+  it('B1: olmayan başvuru → 404 Türkçe (500 değil)', async () => {
+    mockPrisma.restaurantProfile.update.mockRejectedValueOnce(prismaNotFound());
+    const res = await request(app)
+      .post('/api/admin/restaurants/00000000-0000-0000-0000-000000000000/approve')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(404);
+    expect(res.body.error).toBe('Başvuru bulunamadı');
+  });
+
+  it('B1: P2025 dışındaki DB hatası 404 olmaz, 500 kalır', async () => {
+    mockPrisma.restaurantProfile.update.mockRejectedValueOnce(prismaOther());
+    const res = await request(app)
+      .post('/api/admin/restaurants/p-x/approve')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(500);
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -500,6 +521,25 @@ describe('POST /api/admin/restaurants/:id/reject', () => {
       .send({ rejectionReason: '   ' });
 
     expect(res.status).toBe(400);
+  });
+
+  it('B1: olmayan başvuruyu reddetme → 404 Türkçe', async () => {
+    mockPrisma.restaurantProfile.update.mockRejectedValueOnce(prismaNotFound());
+    const res = await request(app)
+      .post('/api/admin/restaurants/00000000-0000-0000-0000-000000000000/reject')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ rejectionReason: 'Belgeler eksik' });
+    expect(res.status).toBe(404);
+    expect(res.body.error).toBe('Başvuru bulunamadı');
+  });
+
+  it('B1: reddetmede P2025 dışındaki hata 500 kalır', async () => {
+    mockPrisma.restaurantProfile.update.mockRejectedValueOnce(prismaOther());
+    const res = await request(app)
+      .post('/api/admin/restaurants/p-x/reject')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ rejectionReason: 'Belgeler eksik' });
+    expect(res.status).toBe(500);
   });
 });
 
@@ -575,6 +615,23 @@ describe('POST /api/admin/users/:id/suspend', () => {
         data: { isSuspended: true },
       }),
     );
+  });
+
+  it('B1: olmayan kullanıcıyı askıya alma → 404 Türkçe', async () => {
+    mockPrisma.user.update.mockRejectedValueOnce(prismaNotFound());
+    const res = await request(app)
+      .post('/api/admin/users/deleted-user-1/suspend')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(404);
+    expect(res.body.error).toBe('Kullanıcı bulunamadı');
+  });
+
+  it('B1: askıya almada P2025 dışındaki hata 500 kalır', async () => {
+    mockPrisma.user.update.mockRejectedValueOnce(prismaOther());
+    const res = await request(app)
+      .post('/api/admin/users/u-x/suspend')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(500);
   });
 
   it('should return 400 if admin tries to suspend themselves', async () => {

@@ -65,9 +65,12 @@ const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 2)]);
 const PDF = Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF', 'ascii');
 const dataUrl = (type, buf) => `data:${type};base64,${buf.toString('base64')}`;
+// `%PDF-` dizisi içeren ama önünde başka içerik bulunan dosya PDF sayılmamalı (Y1).
+const HTML_WITH_PDF_MARKER = Buffer.from('<html><!-- %PDF-1.4 --><script>alert(1)</script></html>', 'ascii');
 
 let warnLines;
 beforeEach(() => {
+  require('../../src/services/emailThrottle').__resetMemoryEmailSends();
   prisma.__users.clear();
   prisma.__sessions.clear();
   prisma.__mfas.clear();
@@ -257,10 +260,19 @@ describe('#550 başvuruda levha doğrulaması', () => {
   it.each([
     ['application/pdf beyanlı PNG', dataUrl('application/pdf', PNG)],
     ['pdf beyanlı çalıştırılabilir', dataUrl('application/pdf', Buffer.concat([Buffer.from('MZ'), Buffer.alloc(64)]))],
+    ['pdf beyanlı, %PDF- işaretli HTML', dataUrl('application/pdf', HTML_WITH_PDF_MARKER)],
+    ['beyansız, %PDF- işaretli HTML', HTML_WITH_PDF_MARKER.toString('base64')],
   ])('%s → 400 Türkçe mesaj', async (_, cert) => {
     const res = await register(base(cert));
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/Vergi levhası/);
+  });
+
+  it('başta BOM + boşluk olan gerçek PDF kabul edilmeye devam eder', async () => {
+    const pdf = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(' \r\n\t\0', 'binary'), PDF]);
+    const res = await register(base(dataUrl('application/pdf', pdf)));
+    expect(res.status).toBe(201);
+    expect(storedCertificate().startsWith('data:application/pdf;base64,')).toBe(true);
   });
 
   it('5 MB üstü → 400 (413 değil)', async () => {
@@ -349,6 +361,27 @@ describe('#550 ham levha ucu + detay türü', () => {
     expect(bad.status).toBe(415);
     expect(bad.body.code).toBe('CERTIFICATE_UNSUPPORTED');
     expect(JSON.stringify(bad.body)).not.toContain('script');
+  });
+
+  it('önceden saklanmış %PDF- işaretli HTML: JSON uç 415, ham uç PDF diye satır içi sunmaz', async () => {
+    const legacy = { taxCertificateData: dataUrl('application/pdf', HTML_WITH_PDF_MARKER), taxNumber: '1', businessName: 'T' };
+    prisma.restaurantProfile.findUnique.mockResolvedValueOnce(legacy);
+    const json = await request(app).get('/api/admin/restaurants/p1/certificate').set('Authorization', BEARER());
+    expect(json.status).toBe(415);
+    expect(json.body.code).toBe('CERTIFICATE_UNSUPPORTED');
+
+    prisma.restaurantProfile.findUnique.mockResolvedValueOnce(legacy);
+    const raw = await request(app).get('/api/admin/restaurants/p1/certificate/file').set('Authorization', BEARER());
+    expect(raw.status).toBe(200);
+    expect(raw.headers['content-type']).toBe('application/octet-stream');
+    expect(raw.headers['content-disposition'].startsWith('attachment;')).toBe(true);
+    expect(raw.headers['content-disposition']).toContain('.bin"');
+    expect(raw.headers['content-security-policy']).toMatch(/sandbox/);
+
+    prisma.restaurantProfile.findUnique.mockResolvedValueOnce({ id: 'p1', businessName: 'T', ...legacy });
+    const detail = await request(app).get('/api/admin/restaurants/p1').set('Authorization', BEARER());
+    expect(detail.body.hasTaxCertificate).toBe(true);
+    expect(detail.body.taxCertificateType).toBeNull();
   });
 
   it('panel CSP gömmeye izin verir: frame-src \'self\' (başka origin açılmaz)', async () => {

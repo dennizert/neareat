@@ -83,10 +83,52 @@ async function lockAccount(email) {
 // istek de eşikten fazla kod karşılaştıramaz. Başarıda sayaç silinir (`clearMfaFailures`);
 // sistem kaynaklı hatada (eşzamanlı yazma, sır çözülemedi) hak geri verilir (`refundMfaAttempt`).
 //
-// Redis: `SET key 0 EX ttl NX` + `INCR key` tek MULTI içinde → sayaç ve süre atomik birlikte
-// (Redis 2.6.12+; `EXPIRE NX` Redis 7 isterdi). Süreç içi yedek sayaç YALNIZCA Redis hata
-// verdiğinde kullanılır (fail-CLOSED eğilimli; aiRateLimit S14-B5 ile aynı yaklaşım) — Redis
-// sağlıklıyken kullanılırsa replikalar arası eski sayılar kilidi erkene çekerdi.
+// Redis: harcama, iade ve okuma birer Lua betiğiyle atomik yapılır. Sayaç her zaman süreli
+// tutulur; iade olmayan/süresi dolmuş anahtarı yeniden yaratmaz ve sayacı 0'ın altına
+// indirmez. Süresiz ya da negatif kalmış eski bir anahtar (önceki sürüm) ilk dokunuşta
+// pencereye bağlanır/sıfırlanır → kilit en geç bir pencere sonra kendiliğinden kalkar.
+// Süreç içi yedek sayaç YALNIZCA Redis hata verdiğinde kullanılır (fail-CLOSED eğilimli;
+// aiRateLimit S14-B5 ile aynı yaklaşım) — Redis sağlıklıyken kullanılırsa replikalar arası
+// eski sayılar kilidi erkene çekerdi.
+
+// KEYS[1] = sayaç, ARGV[1] = pencere (sn). Negatif/sayısal olmayan değer sıfırlanır, süresiz
+// anahtara süre verilir; sonra INCR (INCR mevcut süreyi korur).
+const MFA_CLAIM_SCRIPT = `
+local n = tonumber(redis.call('GET', KEYS[1]) or '')
+if n == nil or n < 0 then
+  redis.call('SET', KEYS[1], 0, 'EX', ARGV[1])
+elseif redis.call('TTL', KEYS[1]) < 0 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+return redis.call('INCR', KEYS[1])`;
+
+// Anahtar yoksa hiçbir şey yapmaz; 1 ya da altındaysa siler (0 = anahtar yok); aksi halde
+// DECR (süre korunur), süresizse süre verir.
+const MFA_REFUND_SCRIPT = `
+local n = tonumber(redis.call('GET', KEYS[1]) or '')
+if n == nil then return 0 end
+if n <= 1 then
+  redis.call('DEL', KEYS[1])
+  return 0
+end
+if redis.call('TTL', KEYS[1]) < 0 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+return redis.call('DECR', KEYS[1])`;
+
+// Sayacı okur; negatif/bozuk değeri siler, süresiz anahtara süre verir.
+const MFA_PEEK_SCRIPT = `
+local v = redis.call('GET', KEYS[1])
+if not v then return 0 end
+local n = tonumber(v)
+if n == nil or n < 0 then
+  redis.call('DEL', KEYS[1])
+  return 0
+end
+if redis.call('TTL', KEYS[1]) < 0 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+return n`;
 
 const memoryMfaFails = new Map(); // key → { count, expiresAt }
 
@@ -110,21 +152,31 @@ function memoryEntry(key) {
   return entry;
 }
 
-function memoryIncr(key, windowSeconds, delta = 1) {
+function memoryIncr(key, windowSeconds) {
   const entry = memoryEntry(key);
   if (!entry) {
-    const count = Math.max(0, delta);
-    memoryMfaFails.set(key, { count, expiresAt: Date.now() + windowSeconds * 1000 });
-    return count;
+    memoryMfaFails.set(key, { count: 1, expiresAt: Date.now() + windowSeconds * 1000 });
+    return 1;
   }
-  entry.count = Math.max(0, entry.count + delta);
+  entry.count += 1;
   return entry.count;
 }
 
-function redisClient() {
+/** Bellek yedeğinde iade: kayıt yoksa yaratmaz, 0'a inince siler (süresi değişmez). */
+function memoryRefund(key) {
+  const entry = memoryEntry(key);
+  if (!entry) return;
+  entry.count -= 1;
+  if (entry.count <= 0) memoryMfaFails.delete(key);
+}
+
+/** Betiği Redis'te çalıştırır; Redis yoksa/hata verirse fırlatır (çağıran bellek yedeğine düşer). */
+async function runMfaScript(script, key, windowSeconds) {
   const redis = getRedis();
-  if (!redis || typeof redis.multi !== 'function') throw new Error('Redis MULTI yok');
-  return redis;
+  if (!redis || typeof redis.eval !== 'function') throw new Error('Redis EVAL yok');
+  const result = Number(await redis.eval(script, 1, key, windowSeconds));
+  if (!Number.isFinite(result)) throw new Error('Geçersiz sayaç yanıtı');
+  return result;
 }
 
 /**
@@ -137,10 +189,7 @@ async function claimMfaAttempt(userId) {
   const { maxFails, windowSeconds } = getMfaFailConfig();
   let count;
   try {
-    const results = await redisClient().multi().set(key, 0, 'EX', windowSeconds, 'NX').incr(key).exec();
-    const incrResult = Array.isArray(results) ? results[1] : null;
-    if (!incrResult || incrResult[0]) throw new Error('INCR sonucu yok');
-    count = Number(incrResult[1]);
+    count = await runMfaScript(MFA_CLAIM_SCRIPT, key, windowSeconds);
   } catch {
     count = memoryIncr(key, windowSeconds);
   }
@@ -150,19 +199,20 @@ async function claimMfaAttempt(userId) {
 /** Sistem kaynaklı başarısızlıkta harcanan hakkı geri verir (kullanıcının suçu değil). */
 async function refundMfaAttempt(userId) {
   const key = mfaFailKey(userId);
+  const { windowSeconds } = getMfaFailConfig();
   try {
-    await redisClient().decr(key);
+    await runMfaScript(MFA_REFUND_SCRIPT, key, windowSeconds);
   } catch {
-    memoryIncr(key, getMfaFailConfig().windowSeconds, -1);
+    memoryRefund(key);
   }
 }
 
 async function isMfaLocked(userId) {
   const key = mfaFailKey(userId);
-  const { maxFails } = getMfaFailConfig();
+  const { maxFails, windowSeconds } = getMfaFailConfig();
   let count;
   try {
-    count = Number(await redisClient().get(key)) || 0;
+    count = await runMfaScript(MFA_PEEK_SCRIPT, key, windowSeconds);
   } catch {
     count = memoryEntry(key)?.count || 0;
   }

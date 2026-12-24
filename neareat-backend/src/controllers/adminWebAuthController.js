@@ -15,7 +15,7 @@
 const { sendHttpError } = require('../utils/httpError');
 const { serializeSessionCookie } = require('../utils/cookies');
 const { logRequest } = require('../services/logService');
-const { isEmailSendThrottled } = require('../services/emailThrottle');
+const { isEmailSendThrottledStrict } = require('../services/emailThrottle');
 const { WEB_SESSION_COOKIE } = require('../services/webSessionService');
 const { getSessionCookie } = require('../middleware/webSession');
 const svc = require('../services/adminWebAuthService');
@@ -77,7 +77,7 @@ async function adminWebMfa(req, res, next) {
 async function enrollStart(req, res, next) {
   try {
     const purpose = await svc.resolveEnrollPurpose(auth(req));
-    const opts = { ...ctx(req), isThrottled: isEmailSendThrottled };
+    const opts = { ...ctx(req), isThrottled: isEmailSendThrottledStrict };
     const out = purpose === mfa.PURPOSES.REENROLL
       ? await svc.startReenrollment(auth(req), req.body, opts)
       : await svc.sendEnrollmentCode(auth(req), purpose, opts);

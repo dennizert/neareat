@@ -37,15 +37,34 @@ const EXTENSIONS = Object.freeze({
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const PDF_SIG = Buffer.from('%PDF-', 'ascii');
 const PDF_HEADER_WINDOW = 1024;
+const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+// `%PDF-` öncesinde izin verilen baytlar: PDF boşluk karakterleri (NUL, HT, LF, FF, CR, SP).
+const PDF_LEADING_BYTES = new Set([0x00, 0x09, 0x0a, 0x0c, 0x0d, 0x20]);
+
+/**
+ * PDF başlığı spesifikasyona göre ilk 1024 bayt içinde olabilir (başta BOM/boşluk üreten
+ * yazılımlar); yalnızca 0. bayta bakmak geçerli PDF'leri reddederdi (inceleme 9). Ancak
+ * başlıktan önce yalnızca isteğe bağlı bir UTF-8 BOM ve boşluk/NUL baytları olabilir: önünde
+ * başka içerik (ör. HTML) bulunan dosya PDF sayılmaz.
+ * @param {Buffer} buf
+ */
+function hasPdfHeader(buf) {
+  const head = buf.subarray(0, PDF_HEADER_WINDOW);
+  const idx = head.indexOf(PDF_SIG);
+  if (idx === -1) return false;
+  const start = head.subarray(0, UTF8_BOM.length).equals(UTF8_BOM) ? UTF8_BOM.length : 0;
+  for (let i = start; i < idx; i += 1) {
+    if (!PDF_LEADING_BYTES.has(head[i])) return false;
+  }
+  return true;
+}
 
 /** @param {Buffer} buf @returns {string|null} */
 function detectFileType(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 4) return null;
   if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return TYPES.JPEG;
   if (buf.length >= PNG_SIG.length && buf.subarray(0, PNG_SIG.length).equals(PNG_SIG)) return TYPES.PNG;
-  // PDF başlığı spesifikasyona göre ilk 1024 bayt içinde olabilir (başta BOM/boşluk üreten
-  // yazılımlar). Yalnızca 0. bayta bakmak geçerli PDF'leri reddederdi (inceleme 9).
-  if (buf.subarray(0, PDF_HEADER_WINDOW).indexOf(PDF_SIG) !== -1) return TYPES.PDF;
+  if (hasPdfHeader(buf)) return TYPES.PDF;
   return null;
 }
 
