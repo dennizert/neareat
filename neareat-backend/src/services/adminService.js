@@ -318,7 +318,7 @@ async function unsuspendUser(id) {
     where: { id },
     data: { isSuspended: false },
     select: { id: true, email: true, displayName: true, isSuspended: true },
-  });
+  }).catch(rethrowNotFound('Kullanıcı bulunamadı'));
 }
 
 // ─── Yorum moderasyonu ───────────────────────────────────────────────────────

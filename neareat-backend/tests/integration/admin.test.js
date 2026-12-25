@@ -677,6 +677,23 @@ describe('POST /api/admin/users/:id/unsuspend', () => {
       }),
     );
   });
+
+  it('B1: olmayan kullanıcıda 404 döner', async () => {
+    mockPrisma.user.update.mockRejectedValueOnce(prismaNotFound());
+    const res = await request(app)
+      .post('/api/admin/users/yok/unsuspend')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(404);
+    expect(res.body.error).toBe('Kullanıcı bulunamadı');
+  });
+
+  it('B1: askı kaldırmada P2025 dışındaki hata 500 kalır', async () => {
+    mockPrisma.user.update.mockRejectedValueOnce(prismaOther());
+    const res = await request(app)
+      .post('/api/admin/users/u-x/unsuspend')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(500);
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════
