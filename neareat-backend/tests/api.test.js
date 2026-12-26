@@ -44,6 +44,7 @@ const mockPrisma = {
   feedbackPreference: { findUnique: jest.fn().mockResolvedValue(null) },
   searchHistory: { findMany: jest.fn().mockResolvedValue([]), create: jest.fn(), deleteMany: jest.fn() },
   activityEvent: { create: jest.fn().mockResolvedValue({}) },
+  webSession: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
   $transaction: jest.fn(),
 };
 
@@ -272,12 +273,15 @@ describe('Auth Endpoints', () => {
         displayName: 'Ön Kayıt', role: 'USER', starCount: 0, isSuspended: false,
       });
       mockPrisma.subscription.findUnique.mockResolvedValueOnce(null);
+      // Şifre silme + web oturumu iptali tek transaction'da (#537 / D3).
+      mockPrisma.$transaction.mockImplementationOnce((ops) => Promise.all(ops));
 
       const res = await request(app)
         .post('/api/auth/login')
         .send({ idToken: 'fake-google-id-token' });
 
       expect(res.status).toBe(200);
+      expect(mockPrisma.webSession.deleteMany).toHaveBeenCalledWith({ where: { userId: 'u-prereg' } });
       expect(mockPrisma.user.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: 'u-prereg' },

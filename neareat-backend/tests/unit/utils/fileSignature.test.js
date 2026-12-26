@@ -27,6 +27,21 @@ describe('detectFileType', () => {
     expect(fs.detectStoredCertificateType(dataUrl('application/pdf', lead(1000)))).toBe('application/pdf');
   });
 
+  it('%PDF- öncesinde yalnızca BOM ve boşluk/NUL baytları kabul; başka içerik varsa PDF değil', () => {
+    const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+    expect(fs.detectFileType(Buffer.concat([BOM, PDF]))).toBe('application/pdf');
+    expect(fs.detectFileType(Buffer.concat([BOM, Buffer.from('\r\n \t\f\0', 'binary'), PDF]))).toBe('application/pdf');
+    expect(fs.detectFileType(Buffer.concat([Buffer.alloc(10, 0), PDF]))).toBe('application/pdf');
+
+    const htmlMarked = Buffer.from('<html><!-- %PDF-1.4 --><script>alert(1)</script></html>', 'ascii');
+    expect(fs.detectFileType(htmlMarked)).toBeNull();
+    expect(fs.detectFileType(Buffer.concat([Buffer.from('x'), PDF]))).toBeNull();
+    expect(fs.detectFileType(Buffer.concat([Buffer.from(' '), BOM, PDF]))).toBeNull(); // BOM yalnızca en başta
+    expect(fs.detectStoredCertificateType(dataUrl('application/pdf', htmlMarked))).toBeNull();
+    expect(fs.decodeStoredCertificate(dataUrl('application/pdf', htmlMarked)).type).toBeNull();
+    expect(fs.validateTaxCertificate(dataUrl('application/pdf', htmlMarked))).toEqual({ ok: false, error: fs.ERRORS.TYPE });
+  });
+
   it('tanınmayan içerik null', () => {
     expect(fs.detectFileType(EXE)).toBeNull();
     expect(fs.detectFileType(HTML)).toBeNull();

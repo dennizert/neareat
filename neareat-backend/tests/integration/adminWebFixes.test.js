@@ -44,6 +44,7 @@ const prisma = require('../../src/utils/prisma');
 const emailService = require('../../src/services/emailService');
 const mfaSvc = require('../../src/services/adminMfaService');
 const { __resetMemoryMfaFails } = require('../../src/services/loginAttempts');
+const { __resetMemoryEmailSends } = require('../../src/services/emailThrottle');
 const { sessionKey } = require('../../src/services/webSessionService');
 const totp = require('../../src/utils/totp');
 const app = require('../../src/app');
@@ -59,6 +60,7 @@ beforeEach(() => {
   prisma.__sessions.clear();
   prisma.__mfas.clear();
   __resetMemoryMfaFails();
+  __resetMemoryEmailSends();
   emailService.sendAdminMfaCodeEmail.mockReset().mockResolvedValue(undefined);
   seedUser(prisma, { id: 'adm', email: 'admin@test.com', role: 'ADMIN', displayName: 'Yönetici' });
   seedUser(prisma, { id: 'adm2', email: 'admin2@test.com', role: 'ADMIN' });
